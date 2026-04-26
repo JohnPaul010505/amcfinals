@@ -32,7 +32,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   Widget build(BuildContext context) {
     return Consumer<AppState>(builder: (ctx, state, _) {
       final allTeachers = ['All', ...state.teachers.map((t) => t.fullName).toList()..sort()];
-      final allSections = ['All', ...state.scheduleEntries.map((e) => e.section).toList()..sort()];
+      final allSections = (['All', ...state.sections, ...state.scheduleEntries.map((e) => e.section).where((s) => !state.sections.contains(s))])..sort();
 
       final filtered = state.scheduleEntries.where((e) {
         if (_filterTeacher != 'All' && e.teacher.fullName != _filterTeacher) return false;
@@ -50,12 +50,35 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           actions: [
             // Month/Week toggle
             Container(
-              margin: const EdgeInsets.only(right: 8),
+              margin: const EdgeInsets.only(right: 4),
               decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(8)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 _viewBtn('Month', _isMonthView, () => setState(() { _isMonthView = true; })),
                 _viewBtn('Week', !_isMonthView, () => setState(() { _isMonthView = false; })),
               ]),
+            ),
+            // ── Add Schedule button ──────────────────────────────────
+            Container(
+              margin: const EdgeInsets.only(right: 8),
+              child: IconButton(
+                onPressed: () {
+                  final isWide = MediaQuery.sizeOf(ctx).width > 600;
+                  if (isWide) {
+                    setState(() { _showAddForm = true; _editingEntry = null; });
+                  } else {
+                    _showMobileAddPanel(ctx, Provider.of<AppState>(ctx, listen: false), null);
+                  }
+                },
+                icon: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.red,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.add, color: Colors.white, size: 18),
+                ),
+                tooltip: 'Add Schedule',
+              ),
             ),
           ],
         ),
@@ -77,8 +100,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                   preselectedDay: _selectedDay != null && _selectedDay!.weekday <= 6
                       ? _fullDays[_selectedDay!.weekday - 1] : 'Monday',
                   onSaved: (entry) {
-                    if (_editingEntry == null) state.addScheduleEntry(entry);
-                    else state.updateScheduleEntry(entry);
+                    if (_editingEntry == null) { state.addScheduleEntry(entry); }
+                    else { state.updateScheduleEntry(entry); }
                     setState(() { _showAddForm = false; _editingEntry = null; });
                   },
                   onCancel: () => setState(() { _showAddForm = false; _editingEntry = null; }),
@@ -89,18 +112,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           // ── NORMAL VIEW ───────────────────────────────────────────────
           return _buildCalendarBody(ctx, state, filtered, allTeachers, allSections);
         }),
-        floatingActionButton: FloatingActionButton(
-          onPressed: () {
-            final isWide = MediaQuery.sizeOf(context).width > 600;
-            if (isWide) {
-              setState(() { _showAddForm = true; _editingEntry = null; });
-            } else {
-              _showMobileAddPanel(context, Provider.of<AppState>(context, listen: false), null);
-            }
-          },
-          backgroundColor: AppColors.red,
-          child: const Icon(Icons.add, color: Colors.white),
-        ),
       );
     });
   }
@@ -433,6 +444,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   void _showMobileAddPanel(BuildContext context, AppState state, ScheduleEntry? editing) {
+    // Capture the shared AppState before the dialog opens — see room_availability_screen
+    // for the full explanation of why this ChangeNotifierProvider.value wrapper is needed.
     showGeneralDialog(
       context: context,
       barrierDismissible: true,
@@ -451,34 +464,37 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               padding: const EdgeInsets.only(bottom: 60),
               child: Material(
                 color: Colors.transparent,
-                child: Container(
-                  width: MediaQuery.sizeOf(ctx).width * 0.92,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(16),
-                      bottomLeft: Radius.circular(16),
+                child: ChangeNotifierProvider<AppState>.value(
+                  value: state,
+                  child: Container(
+                    width: MediaQuery.sizeOf(ctx).width * 0.92,
+                    height: double.infinity,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(16),
+                        bottomLeft: Radius.circular(16),
+                      ),
                     ),
-                  ),
-                  child: _ScheduleFormPanel(
-                    key: ValueKey(editing?.id ?? 'new'),
-                    existingEntry: editing,
-                    preselectedDay: _selectedDay != null && _selectedDay!.weekday <= 6
-                        ? _fullDays[_selectedDay!.weekday - 1]
-                        : 'Monday',
-                    onSaved: (entry) {
-                      if (editing == null) { state.addScheduleEntry(entry); }
-                      else { state.updateScheduleEntry(entry); }
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(editing == null ? 'Class added.' : 'Class updated.', style: GoogleFonts.inter()),
-                        backgroundColor: AppColors.available,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ));
-                    },
-                    onCancel: () => Navigator.pop(ctx),
+                    child: _ScheduleFormPanel(
+                      key: ValueKey(editing?.id ?? 'new'),
+                      existingEntry: editing,
+                      preselectedDay: _selectedDay != null && _selectedDay!.weekday <= 6
+                          ? _fullDays[_selectedDay!.weekday - 1]
+                          : 'Monday',
+                      onSaved: (entry) {
+                        if (editing == null) { state.addScheduleEntry(entry); }
+                        else { state.updateScheduleEntry(entry); }
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(editing == null ? 'Class added.' : 'Class updated.', style: GoogleFonts.inter()),
+                          backgroundColor: AppColors.available,
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ));
+                      },
+                      onCancel: () => Navigator.pop(ctx),
+                    ),
                   ),
                 ),
               ),
@@ -489,97 +505,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     );
   }
 
-  void _showAddDialog(BuildContext ctx, AppState state) {
-    if (state.subjects.isEmpty || state.teachers.isEmpty || state.rooms.isEmpty) {
-      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-          content: Text('Add subjects, teachers, and rooms first.', style: GoogleFonts.inter()),
-          backgroundColor: AppColors.moderate));
-      return;
-    }
-    var subj = state.subjects.first;
-    var teach = state.teachers.first;
-    var room = state.rooms.first;
-    String day = _selectedDay != null && _selectedDay!.weekday <= 6
-        ? _fullDays[_selectedDay!.weekday - 1]
-        : 'Monday';
-    String ts = '07:30', te = '09:00';
-    final secCtrl = TextEditingController();
-
-    showDialog(context: ctx, builder: (dCtx) => StatefulBuilder(builder: (context, setSt) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: Text('Add Class Schedule', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-      content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        _ddField('Subject', state.subjects.map((s) => DropdownMenuItem(value: s, child: Text('${s.code} – ${s.name}', style: GoogleFonts.inter(fontSize: 12), overflow: TextOverflow.ellipsis))).toList(), subj, (v) => setSt(() => subj = v!)),
-        const SizedBox(height: 10),
-        _ddField('Teacher', state.teachers.map((t) => DropdownMenuItem(value: t, child: Text(t.fullName, style: GoogleFonts.inter(fontSize: 12)))).toList(), teach, (v) => setSt(() => teach = v!)),
-        const SizedBox(height: 10),
-        _ddField('Room', state.rooms.map((r) => DropdownMenuItem(value: r, child: Text('${r.name} (${r.typeLabel})', style: GoogleFonts.inter(fontSize: 12)))).toList(), room, (v) => setSt(() => room = v!)),
-        const SizedBox(height: 10),
-        _ddField<String>('Day', _fullDays.where((d) => d != 'Saturday').map((d) => DropdownMenuItem(value: d, child: Text(d, style: GoogleFonts.inter(fontSize: 12)))).toList(), day, (v) => setSt(() => day = v!)),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: _ddField<String>('Start', _timeSlots().map((t) => DropdownMenuItem(value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 12)))).toList(), ts, (v) => setSt(() => ts = v!))),
-          const SizedBox(width: 8),
-          Expanded(child: _ddField<String>('End', _timeSlots().map((t) => DropdownMenuItem(value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 12)))).toList(), te, (v) => setSt(() => te = v!))),
-        ]),
-        const SizedBox(height: 10),
-        TextField(controller: secCtrl, style: GoogleFonts.inter(fontSize: 12), decoration: const InputDecoration(labelText: 'Section (e.g. Section A)')),
-      ]))),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dCtx), child: Text('Cancel', style: GoogleFonts.inter())),
-        ElevatedButton(
-          onPressed: () {
-            state.addScheduleEntry(ScheduleEntry(
-              id: 'sch_${DateTime.now().millisecondsSinceEpoch}',
-              subject: subj, teacher: teach, room: room,
-              section: secCtrl.text.trim().isEmpty ? 'TBA' : secCtrl.text.trim(),
-              day: day, timeStart: ts, timeEnd: te,
-              semester: '1st Semester', academicYear: '2024-2025',
-              hasConflict: false, createdAt: DateTime.now(),
-            ));
-            Navigator.pop(dCtx);
-          },
-          child: Text('Add', style: GoogleFonts.inter()),
-        ),
-      ],
-    )));
-  }
-
-  void _showEditDialog(BuildContext ctx, AppState state, ScheduleEntry entry) {
-    var teach = entry.teacher; var room = entry.room;
-    String ts = entry.timeStart, te = entry.timeEnd;
-    showDialog(context: ctx, builder: (dCtx) => StatefulBuilder(builder: (context, setSt) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      title: Text('Edit Schedule', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-      content: SizedBox(width: double.maxFinite, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: AppColors.bgGray, borderRadius: BorderRadius.circular(8)),
-            child: Text('${entry.subject.code} – ${entry.subject.name} · ${entry.day}', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.red))),
-        const SizedBox(height: 14),
-        _ddField('Teacher', state.teachers.map((t) => DropdownMenuItem(value: t, child: Text(t.fullName, style: GoogleFonts.inter(fontSize: 12)))).toList(), teach, (v) => setSt(() => teach = v!)),
-        const SizedBox(height: 10),
-        _ddField('Room', state.rooms.map((r) => DropdownMenuItem(value: r, child: Text('${r.name} (${r.typeLabel})', style: GoogleFonts.inter(fontSize: 12)))).toList(), room, (v) => setSt(() => room = v!)),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: _ddField<String>('Start', _timeSlots().map((t) => DropdownMenuItem(value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 12)))).toList(), ts, (v) => setSt(() => ts = v!))),
-          const SizedBox(width: 8),
-          Expanded(child: _ddField<String>('End', _timeSlots().map((t) => DropdownMenuItem(value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 12)))).toList(), te, (v) => setSt(() => te = v!))),
-        ]),
-      ]))),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dCtx), child: Text('Cancel', style: GoogleFonts.inter())),
-        ElevatedButton(
-          onPressed: () {
-            state.updateScheduleEntry(entry.copyWith(teacher: teach, room: room, timeStart: ts, timeEnd: te, updatedAt: DateTime.now()));
-            Navigator.pop(dCtx);
-          },
-          child: Text('Save', style: GoogleFonts.inter()),
-        ),
-      ],
-    )));
-  }
-
-  DropdownButtonFormField<T> _ddField<T>(String label, List<DropdownMenuItem<T>> items, T initialVal, void Function(T?) onChange) =>
-      DropdownButtonFormField<T>(value: initialVal, decoration: InputDecoration(labelText: label, isDense: true), items: items, onChanged: onChange);
 
   String _mn(int m) => const ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m];
   String _weekLabel() {
@@ -623,7 +548,6 @@ class _DayDetailPanel extends StatelessWidget {
           Text('$dayName, ${day.day} ${_mn[day.month]} ${day.year}',
               style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.darkGray)),
           const Spacer(),
-          IconButton(icon: const Icon(Icons.add_circle_outline, color: AppColors.red), onPressed: onAdd, tooltip: 'Add class'),
           IconButton(icon: const Icon(Icons.close, size: 18, color: AppColors.lightGray), onPressed: onClose),
         ])),
         Divider(height: 1, color: Colors.grey.shade200),
@@ -891,19 +815,41 @@ class _ScheduleFormPanel extends StatefulWidget {
 }
 
 class _ScheduleFormPanelState extends State<_ScheduleFormPanel> {
-  final _sectionCtrl = TextEditingController();
+  // Section is now a dropdown — selected from AppState.sections
+  String? _selectedSection;
 
   static const _fullDays = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+
+  // ── Persistent selections — survive AppState rebuilds ───────────────────
+  Subject? _selectedSubject;
+  Teacher? _selectedTeacher;
+  Room? _selectedRoom;
+  String? _selectedDay;
+  String _timeStart = '07:30';
+  String _timeEnd = '09:00';
+  bool _initialized = false;
 
   @override
   void initState() {
     super.initState();
-    _sectionCtrl.text = widget.existingEntry?.section ?? '';
+    _selectedSection = widget.existingEntry?.section;
+    _selectedDay = widget.existingEntry?.day ?? widget.preselectedDay;
+    _timeStart   = widget.existingEntry?.timeStart ?? '07:30';
+    _timeEnd     = widget.existingEntry?.timeEnd ?? '09:00';
+  }
+
+  /// Initialise subject/teacher/room from state on first build only.
+  void _initSelectionsIfNeeded(AppState state) {
+    if (_initialized) return;
+    _initialized = true;
+    final existing = widget.existingEntry;
+    _selectedSubject = existing?.subject ?? (state.subjects.isNotEmpty ? state.subjects.first : null);
+    _selectedTeacher = existing?.teacher ?? (state.teachers.isNotEmpty ? state.teachers.first : null);
+    _selectedRoom    = existing?.room    ?? (state.rooms.isNotEmpty    ? state.rooms.first    : null);
   }
 
   @override
   void dispose() {
-    _sectionCtrl.dispose();
     super.dispose();
   }
 
@@ -934,13 +880,21 @@ class _ScheduleFormPanelState extends State<_ScheduleFormPanel> {
         );
       }
 
+      // Initialise selections once; after that the user's choices are kept.
+      _initSelectionsIfNeeded(state);
+
+      // Guard: if a previously selected item was deleted, fall back to first.
+      if (_selectedSubject == null || !state.subjects.any((s) => s.id == _selectedSubject!.id)) {
+        _selectedSubject = state.subjects.first;
+      }
+      if (_selectedTeacher == null || !state.teachers.any((t) => t.id == _selectedTeacher!.id)) {
+        _selectedTeacher = state.teachers.first;
+      }
+      if (_selectedRoom == null || !state.rooms.any((r) => r.id == _selectedRoom!.id)) {
+        _selectedRoom = state.rooms.first;
+      }
+
       final existing = widget.existingEntry;
-      Subject subj = existing?.subject ?? state.subjects.first;
-      Teacher teach = existing?.teacher ?? state.teachers.first;
-      Room room = existing?.room ?? state.rooms.first;
-      String day = existing?.day ?? widget.preselectedDay;
-      String ts = existing?.timeStart ?? '07:30';
-      String te = existing?.timeEnd ?? '09:00';
 
       final timeSlots = <String>[];
       for (int h = 7; h <= 20; h++) {
@@ -948,231 +902,243 @@ class _ScheduleFormPanelState extends State<_ScheduleFormPanel> {
         timeSlots.add('${h.toString().padLeft(2, '0')}:30');
       }
 
-      return StatefulBuilder(builder: (context, ss) {
-        return Container(
-          color: const Color(0xFFF5F5F5),
-          child: Column(children: [
-            // ── Header ───────────────────────────────────────────
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
-              child: Row(children: [
-                Expanded(
-                  child: Text(existing == null ? 'Add Class Schedule' : 'Edit Schedule',
-                      style: GoogleFonts.inter(
-                          fontSize: 18, fontWeight: FontWeight.w700,
-                          color: AppColors.darkGray)),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close, color: AppColors.lightGray),
-                  onPressed: widget.onCancel,
-                ),
-              ]),
-            ),
-            Divider(height: 1, color: Colors.grey.shade200),
-            // ── Form ─────────────────────────────────────────────
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (existing != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.red.withValues(alpha: 0.07),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.red.withValues(alpha: 0.2)),
-                      ),
-                      child: Text(
-                        '${existing.subject.code} – ${existing.subject.name} · ${existing.day}',
-                        style: GoogleFonts.inter(
-                            fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.red),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-
-                  // Subject (only for add)
-                  if (existing == null) ...[
-                    _lbl('Subject'),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<Subject>(
-                      value: subj,
-                      decoration: _dec(''),
-                      isExpanded: true,
-                      style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
-                      items: state.subjects.map((s) => DropdownMenuItem(
-                        value: s,
-                        child: Text('${s.code} – ${s.name}',
-                            style: GoogleFonts.inter(fontSize: 13),
-                            overflow: TextOverflow.ellipsis),
-                      )).toList(),
-                      onChanged: (v) => ss(() => subj = v!),
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-
-                  // Teacher
-                  _lbl('Teacher'),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<Teacher>(
-                    value: teach,
-                    decoration: _dec(''),
-                    isExpanded: true,
-                    style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
-                    items: state.teachers.map((t) => DropdownMenuItem(
-                      value: t,
-                      child: Text(t.fullName, style: GoogleFonts.inter(fontSize: 13)),
-                    )).toList(),
-                    onChanged: (v) => ss(() => teach = v!),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Room
-                  _lbl('Room'),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<Room>(
-                    value: room,
-                    decoration: _dec(''),
-                    isExpanded: true,
-                    style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
-                    items: state.rooms.map((r) => DropdownMenuItem(
-                      value: r,
-                      child: Text('${r.name} (${r.typeLabel})',
-                          style: GoogleFonts.inter(fontSize: 13)),
-                    )).toList(),
-                    onChanged: (v) => ss(() => room = v!),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Day (only for add)
-                  if (existing == null) ...[
-                    _lbl('Day'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6, runSpacing: 6,
-                      children: _fullDays.map((d) {
-                        final sel = day == d;
-                        return GestureDetector(
-                          onTap: () => ss(() => day = d),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 150),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: sel ? AppColors.darkGray : Colors.white,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                  color: sel ? AppColors.darkGray : AppColors.borderGray),
-                            ),
-                            child: Text(d.substring(0, 3),
-                                style: GoogleFonts.inter(
-                                    fontSize: 12, fontWeight: FontWeight.w600,
-                                    color: sel ? Colors.white : AppColors.lightGray)),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-
-                  // Time
-                  _lbl('Time'),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: ts,
-                        decoration: _dec('Start'),
-                        style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
-                        items: timeSlots.map((t) => DropdownMenuItem(
-                            value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 13)))).toList(),
-                        onChanged: (v) => ss(() => ts = v!),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: te,
-                        decoration: _dec('End'),
-                        style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
-                        items: timeSlots.map((t) => DropdownMenuItem(
-                            value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 13)))).toList(),
-                        onChanged: (v) => ss(() => te = v!),
-                      ),
-                    ),
-                  ]),
-                  const SizedBox(height: 14),
-
-                  // Section
-                  _lbl('Section'),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _sectionCtrl,
-                    style: GoogleFonts.inter(fontSize: 13),
-                    decoration: _dec('e.g. BSCS 1-A'),
-                  ),
-                  const SizedBox(height: 8),
-                ],
+      return Container(
+        color: const Color(0xFFF5F5F5),
+        child: Column(children: [
+          // ── Header ───────────────────────────────────────────
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+            child: Row(children: [
+              Expanded(
+                child: Text(existing == null ? 'Add Class Schedule' : 'Edit Schedule',
+                    style: GoogleFonts.inter(
+                        fontSize: 18, fontWeight: FontWeight.w700,
+                        color: AppColors.darkGray)),
               ),
-            ),
-            // ── Actions ──────────────────────────────────────────
-            Container(
+              IconButton(
+                icon: const Icon(Icons.close, color: AppColors.lightGray),
+                onPressed: widget.onCancel,
+              ),
+            ]),
+          ),
+          Divider(height: 1, color: Colors.grey.shade200),
+          // ── Form ─────────────────────────────────────────────
+          Expanded(
+            child: ListView(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: Colors.grey.shade200))),
-              child: Row(children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: widget.onCancel,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      side: const BorderSide(color: Color(0xFFCCCCCC)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              children: [
+                if (existing != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.red.withValues(alpha: 0.07),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.red.withValues(alpha: 0.2)),
                     ),
-                    child: Text('Cancel',
-                        style: GoogleFonts.inter(fontSize: 14, color: AppColors.darkGray)),
+                    child: Text(
+                      '${existing.subject.code} – ${existing.subject.name} · ${existing.day}',
+                      style: GoogleFonts.inter(
+                          fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.red),
+                    ),
                   ),
+                  const SizedBox(height: 14),
+                ],
+
+                // Subject (only for add)
+                if (existing == null) ...[
+                  _lbl('Subject'),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<Subject>(
+                    value: _selectedSubject,
+                    decoration: _dec(''),
+                    isExpanded: true,
+                    style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
+                    items: state.subjects.map((s) => DropdownMenuItem(
+                      value: s,
+                      child: Text('${s.code} – ${s.name}',
+                          style: GoogleFonts.inter(fontSize: 13),
+                          overflow: TextOverflow.ellipsis),
+                    )).toList(),
+                    onChanged: (v) => setState(() => _selectedSubject = v),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // Teacher
+                _lbl('Teacher'),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<Teacher>(
+                  value: _selectedTeacher,
+                  decoration: _dec(''),
+                  isExpanded: true,
+                  style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
+                  items: state.teachers.map((t) => DropdownMenuItem(
+                    value: t,
+                    child: Text(t.fullName, style: GoogleFonts.inter(fontSize: 13)),
+                  )).toList(),
+                  onChanged: (v) => setState(() => _selectedTeacher = v),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      final entry = existing == null
-                          ? ScheduleEntry(
-                        id: 'sch_${DateTime.now().millisecondsSinceEpoch}',
-                        subject: subj, teacher: teach, room: room,
-                        section: _sectionCtrl.text.trim().isEmpty
-                            ? 'TBA' : _sectionCtrl.text.trim(),
-                        day: day, timeStart: ts, timeEnd: te,
-                        semester: '1st Semester', academicYear: '2024-2025',
-                        hasConflict: false, createdAt: DateTime.now(),
-                      )
-                          : existing.copyWith(
-                        teacher: teach, room: room,
-                        timeStart: ts, timeEnd: te,
-                        section: _sectionCtrl.text.trim().isEmpty
-                            ? existing.section : _sectionCtrl.text.trim(),
-                        updatedAt: DateTime.now(),
+                const SizedBox(height: 14),
+
+                // Room
+                _lbl('Room'),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<Room>(
+                  value: _selectedRoom,
+                  decoration: _dec(''),
+                  isExpanded: true,
+                  style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
+                  items: state.rooms.map((r) => DropdownMenuItem(
+                    value: r,
+                    child: Text('${r.name} (${r.typeLabel})',
+                        style: GoogleFonts.inter(fontSize: 13)),
+                  )).toList(),
+                  onChanged: (v) => setState(() => _selectedRoom = v),
+                ),
+                const SizedBox(height: 14),
+
+                // Day (only for add)
+                if (existing == null) ...[
+                  _lbl('Day'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6, runSpacing: 6,
+                    children: _fullDays.map((d) {
+                      final sel = (_selectedDay ?? widget.preselectedDay) == d;
+                      return GestureDetector(
+                        onTap: () => setState(() => _selectedDay = d),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 150),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: sel ? AppColors.darkGray : Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: sel ? AppColors.darkGray : AppColors.borderGray),
+                          ),
+                          child: Text(d.substring(0, 3),
+                              style: GoogleFonts.inter(
+                                  fontSize: 12, fontWeight: FontWeight.w600,
+                                  color: sel ? Colors.white : AppColors.lightGray)),
+                        ),
                       );
-                      widget.onSaved(entry);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.darkGray,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      elevation: 0,
-                    ),
-                    child: Text(existing == null ? 'Add' : 'Save Changes',
-                        style: GoogleFonts.inter(
-                            fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
+                    }).toList(),
                   ),
+                  const SizedBox(height: 14),
+                ],
+
+                // Time
+                _lbl('Time'),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: _timeStart,
+                      decoration: _dec('Start'),
+                      style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
+                      items: timeSlots.map((t) => DropdownMenuItem(
+                          value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 13)))).toList(),
+                      onChanged: (v) => setState(() => _timeStart = v!),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: _timeEnd,
+                      decoration: _dec('End'),
+                      style: GoogleFonts.inter(fontSize: 13, color: AppColors.darkGray),
+                      items: timeSlots.map((t) => DropdownMenuItem(
+                          value: t, child: Text(t, style: GoogleFonts.inter(fontSize: 13)))).toList(),
+                      onChanged: (v) => setState(() => _timeEnd = v!),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 14),
+
+                // Section
+                _lbl('Section'),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: state.sections.contains(_selectedSection)
+                      ? _selectedSection : null,
+                  decoration: _dec('Select section'),
+                  style: GoogleFonts.inter(fontSize: 13, color: const Color(0xFF1E1E1E)),
+                  isExpanded: true,
+                  items: state.sections
+                      .map((s) => DropdownMenuItem(
+                    value: s,
+                    child: Text(s, style: GoogleFonts.inter(fontSize: 13)),
+                  ))
+                      .toList(),
+                  onChanged: (v) => setState(() => _selectedSection = v),
                 ),
-              ]),
+                const SizedBox(height: 8),
+              ],
             ),
-          ]),
-        );
-      });
+          ),
+          // ── Actions ──────────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: Colors.grey.shade200))),
+            child: Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: widget.onCancel,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    side: const BorderSide(color: Color(0xFFCCCCCC)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: Text('Cancel',
+                      style: GoogleFonts.inter(fontSize: 14, color: AppColors.darkGray)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    if (_selectedSubject == null || _selectedTeacher == null || _selectedRoom == null) return;
+                    final entry = existing == null
+                        ? ScheduleEntry(
+                      id: 'sch_${DateTime.now().millisecondsSinceEpoch}',
+                      subject: _selectedSubject!,
+                      teacher: _selectedTeacher!,
+                      room: _selectedRoom!,
+                      section: _selectedSection ?? 'TBA',
+                      day: _selectedDay ?? widget.preselectedDay,
+                      timeStart: _timeStart,
+                      timeEnd: _timeEnd,
+                      semester: '1st Semester', academicYear: '2024-2025',
+                      hasConflict: false, createdAt: DateTime.now(),
+                    )
+                        : existing.copyWith(
+                      teacher: _selectedTeacher,
+                      room: _selectedRoom,
+                      timeStart: _timeStart,
+                      timeEnd: _timeEnd,
+                      section: _selectedSection ?? existing.section,
+                      updatedAt: DateTime.now(),
+                    );
+                    widget.onSaved(entry);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.darkGray,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    elevation: 0,
+                  ),
+                  child: Text(existing == null ? 'Add' : 'Save Changes',
+                      style: GoogleFonts.inter(
+                          fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
+                ),
+              ),
+            ]),
+          ),
+        ]),
+      );
     });
   }
 

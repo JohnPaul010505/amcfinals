@@ -102,13 +102,13 @@ class _RoomAvailabilityScreenState extends State<RoomAvailabilityScreen>
         return true;
       }).toList();
 
-      // Real-time availability: override room status if currently occupied per schedule
+      // Real-time availability: treat manually-set occupied/event/maintenance as unavailable
       final rtAvail = filtered.where((r) {
-        if (r.status == RoomStatus.event || r.status == RoomStatus.maintenance) return false;
+        if (r.status == RoomStatus.event || r.status == RoomStatus.maintenance || r.status == RoomStatus.occupied) return false;
         return !_isCurrentlyOccupied(r, allSchedule);
       }).toList();
       final rtUnavail = filtered.where((r) {
-        if (r.status == RoomStatus.event || r.status == RoomStatus.maintenance) return true;
+        if (r.status == RoomStatus.event || r.status == RoomStatus.maintenance || r.status == RoomStatus.occupied) return true;
         return _isCurrentlyOccupied(r, allSchedule);
       }).toList();
 
@@ -279,6 +279,10 @@ class _RoomAvailabilityScreenState extends State<RoomAvailabilityScreen>
 
 
   void _showRoomPanel(BuildContext context, [Room? room]) {
+    // Capture AppState from the outer context BEFORE the dialog opens so the
+    // same singleton is injected into the dialog's isolated widget tree.
+    final appState = Provider.of<AppState>(context, listen: false);
+
     showGeneralDialog(
       context: context,
       barrierDismissible: true,
@@ -299,18 +303,29 @@ class _RoomAvailabilityScreenState extends State<RoomAvailabilityScreen>
               padding: const EdgeInsets.only(bottom: 60),
               child: Material(
                 color: Colors.transparent,
-                child: Container(
-                  width: 420,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(16),
-                      bottomLeft: Radius.circular(16),
+                // ── KEY FIX ──────────────────────────────────────────────
+                // showGeneralDialog creates a new route whose context may not
+                // inherit InheritedWidgets from the caller. We explicitly
+                // re-provide the same AppState instance so that any
+                // Provider.of<AppState>() call inside RoomManagerScreen hits
+                // the correct, shared singleton — ensuring that addRoom() /
+                // updateRoom() mutate the same _rooms list that every other
+                // screen (Schedule, Teachers, Subjects) reads from.
+                child: ChangeNotifierProvider<AppState>.value(
+                  value: appState,
+                  child: Container(
+                    width: 420,
+                    height: double.infinity,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(16),
+                        bottomLeft: Radius.circular(16),
+                      ),
                     ),
+                    clipBehavior: Clip.hardEdge,
+                    child: RoomManagerScreen(room: room),
                   ),
-                  clipBehavior: Clip.hardEdge,
-                  child: RoomManagerScreen(room: room),
                 ),
               ),
             ),
@@ -389,19 +404,22 @@ class _RoomCard extends StatelessWidget {
   Color get _statusColor {
     if (room.status == RoomStatus.event) return AppColors.warning;
     if (room.status == RoomStatus.maintenance) return AppColors.moderate;
-    return _rtOccupied ? AppColors.conflict : AppColors.available;
+    if (room.status == RoomStatus.occupied || _rtOccupied) return AppColors.conflict;
+    return AppColors.available;
   }
 
   String get _statusLabel {
     if (room.status == RoomStatus.event) return 'Event';
     if (room.status == RoomStatus.maintenance) return 'Maintenance';
+    if (room.status == RoomStatus.occupied) return _rtOccupied ? 'Occupied Now' : 'Occupied';
     return _rtOccupied ? 'Occupied Now' : 'Available';
   }
 
   IconData get _statusIcon {
     if (room.status == RoomStatus.event) return Icons.event_outlined;
     if (room.status == RoomStatus.maintenance) return Icons.build_outlined;
-    return _rtOccupied ? Icons.people_alt_outlined : Icons.check_circle_outline;
+    if (room.status == RoomStatus.occupied || _rtOccupied) return Icons.people_alt_outlined;
+    return Icons.check_circle_outline;
   }
 
   @override
@@ -489,6 +507,22 @@ class _RoomCard extends StatelessWidget {
                   label: 'Current Class',
                   color: AppColors.conflict,
                   entry: currentClass!,
+                ),
+              ] else if (room.status == RoomStatus.occupied && !_rtOccupied) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.conflict.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.conflict.withValues(alpha: 0.2)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.people_alt_outlined, size: 13, color: AppColors.conflict),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text('Manually set as occupied',
+                        style: GoogleFonts.inter(fontSize: 11, color: AppColors.midGray))),
+                  ]),
                 ),
               ] else if (room.status == RoomStatus.event && room.eventNote != null) ...[
                 const SizedBox(height: 8),
@@ -587,12 +621,18 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
   Widget build(BuildContext context) {
     return Consumer<AppState>(builder: (ctx, state, _) {
       final sched = state.getRoomSchedule(widget.room.id);
+      final overrides = state.getRoomOverrides(widget.room.id);
       return Scaffold(
         backgroundColor: const Color(0xFFF2F2F7),
         appBar: AppBar(
           backgroundColor: AppColors.darkGray,
           foregroundColor: Colors.white,
           automaticallyImplyLeading: false,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            tooltip: 'Back',
+            onPressed: () => Navigator.pop(context),
+          ),
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Room ${widget.room.name}', style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
             Text('${widget.room.typeLabel} · Floor ${widget.room.floor}', style: GoogleFonts.inter(fontSize: 10, color: Colors.white54)),
@@ -629,8 +669,8 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
                   })),
                 ]),
               ),
-              Expanded(child: _monthly ? _monthGrid(sched) : _weekList(sched)),
-              if (_selected != null) _dayPanel(_selected!, sched),
+              Expanded(child: _monthly ? _monthGrid(sched, overrides) : _weekList(sched, overrides)),
+              if (_selected != null) _dayPanel(_selected!, sched, overrides),
             ]),
           ));
         }),
@@ -651,10 +691,29 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
     ),
   );
 
-  Widget _monthGrid(List<ScheduleEntry> sched) {
+  Widget _monthGrid(List<ScheduleEntry> sched, List<RoomOverride> overrides) {
+    // Build a list of Mon–Sat cells, skipping Sundays entirely so days align correctly.
     final first = DateTime(_focus.year, _focus.month, 1);
     final daysInMonth = DateTime(_focus.year, _focus.month + 1, 0).day;
-    final blanks = first.weekday - 1;
+    // Monday of the week that contains the 1st
+    final startMonday = first.subtract(Duration(days: first.weekday - 1));
+
+    final List<DateTime?> cells = []; // null = blank cell (prev/next month)
+    var cur = startMonday;
+    bool monthDone = false;
+    while (!monthDone || cells.length % 6 != 0) {
+      if (cur.weekday != 7) { // skip Sunday
+        if (cur.month == _focus.month) {
+          cells.add(cur);
+          if (cur.day == daysInMonth) monthDone = true;
+        } else {
+          cells.add(null); // blank outside this month
+        }
+      }
+      cur = cur.add(const Duration(days: 1));
+      if (cells.length > 60) break; // safety
+    }
+
     return Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
           child: Row(children: _abbr.map((d) => Expanded(child: Center(
@@ -663,37 +722,54 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 6, childAspectRatio: 1.0, mainAxisSpacing: 4, crossAxisSpacing: 4),
-        itemCount: blanks + daysInMonth,
+        itemCount: cells.length,
         itemBuilder: (_, idx) {
-          if (idx < blanks) return const SizedBox();
-          final day = idx - blanks + 1;
-          final date = DateTime(_focus.year, _focus.month, day);
-          // Sunday — no class
-          if (date.weekday == 7) {
+          final date = cells[idx];
+          // Blank cell (outside month)
+          if (date == null) {
             return Container(
-              decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(8)),
-              child: Center(child: Text('$day', style: GoogleFonts.inter(fontSize: 11, color: Colors.grey.shade300))),
+              decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(8)),
             );
           }
+          final day = date.day;
           final dayName = _toDay(date.weekday);
           final entries = dayName != null ? sched.where((e) => e.day == dayName).toList() : <ScheduleEntry>[];
-          final isSel = _selected?.day == day && _selected?.month == date.month && _selected?.year == date.year;
-          final isToday = date.day == DateTime.now().day && date.month == DateTime.now().month && date.year == DateTime.now().year;
+          final isSel = _selected != null &&
+              _selected!.day == day &&
+              _selected!.month == date.month &&
+              _selected!.year == date.year;
+          final now = DateTime.now();
+          final isToday = date.day == now.day && date.month == now.month && date.year == now.year;
+          final blockingOverrides = overrides.where((o) => o.coversDate(date)).toList();
+          final isBlocked = blockingOverrides.isNotEmpty;
+
+          Color bgColor = isSel ? AppColors.red
+              : isBlocked ? AppColors.warning.withValues(alpha: 0.1)
+              : isToday ? AppColors.red.withValues(alpha: 0.08)
+              : Colors.white;
+          Color borderColor = isSel ? AppColors.red
+              : isBlocked ? AppColors.warning.withValues(alpha: 0.6)
+              : isToday ? AppColors.red.withValues(alpha: 0.5)
+              : AppColors.borderGray;
+
           return GestureDetector(
             onTap: () => setState(() => _selected = isSel ? null : date),
             child: Container(
               decoration: BoxDecoration(
-                color: isSel ? AppColors.red : isToday ? AppColors.red.withValues(alpha: 0.08) : Colors.white,
+                color: bgColor,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isSel ? AppColors.red : isToday ? AppColors.red.withValues(alpha: 0.5) : AppColors.borderGray,
-                  width: isSel ? 2 : 1,
-                ),
+                border: Border.all(color: borderColor, width: isSel ? 2 : 1),
               ),
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Text('$day', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700,
-                    color: isSel ? Colors.white : isToday ? AppColors.red : AppColors.darkGray)),
-                if (entries.isNotEmpty) ...[
+                    color: isSel ? Colors.white
+                        : isBlocked ? AppColors.warning
+                        : isToday ? AppColors.red
+                        : AppColors.darkGray)),
+                if (isBlocked && !isSel) ...[
+                  const SizedBox(height: 1),
+                  const Icon(Icons.block_outlined, size: 9, color: AppColors.warning),
+                ] else if (entries.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Container(width: 5, height: 5, decoration: BoxDecoration(
                       color: isSel ? Colors.white : AppColors.red, shape: BoxShape.circle)),
@@ -708,7 +784,7 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
     ]);
   }
 
-  Widget _weekList(List<ScheduleEntry> sched) {
+  Widget _weekList(List<ScheduleEntry> sched, List<RoomOverride> overrides) {
     final monday = _focus.subtract(Duration(days: _focus.weekday - 1));
     final weekDays = List.generate(6, (i) => monday.add(Duration(days: i)));
     return ListView(padding: const EdgeInsets.all(10), children: weekDays.map((date) {
@@ -716,31 +792,64 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
       final dayName = _toDay(date.weekday)!;
       final entries = sched.where((e) => e.day == dayName).toList()..sort((a, b) => _toMin(a.timeStart).compareTo(_toMin(b.timeStart)));
       final isToday = date.day == DateTime.now().day && date.month == DateTime.now().month;
+      final blockingOverrides = overrides.where((o) => o.coversDate(date)).toList();
+      final isBlocked = blockingOverrides.isNotEmpty;
       return Container(margin: const EdgeInsets.only(bottom: 8), decoration: BoxDecoration(
           color: Colors.white, borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: isToday ? AppColors.red.withValues(alpha: 0.4) : AppColors.borderGray)),
+          border: Border.all(color: isBlocked ? AppColors.warning.withValues(alpha: 0.6)
+              : isToday ? AppColors.red.withValues(alpha: 0.4) : AppColors.borderGray)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(color: isToday ? AppColors.red.withValues(alpha: 0.05) : const Color(0xFFF2F2F7),
+              decoration: BoxDecoration(
+                  color: isBlocked ? AppColors.warning.withValues(alpha: 0.08)
+                      : isToday ? AppColors.red.withValues(alpha: 0.05) : const Color(0xFFF2F2F7),
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(9))),
               child: Row(children: [
+                if (isBlocked) ...[
+                  const Icon(Icons.event_busy, size: 14, color: AppColors.warning),
+                  const SizedBox(width: 6),
+                ],
                 Text('$dayName  ${date.day} ${_months[date.month]}',
                     style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700,
-                        color: isToday ? AppColors.red : AppColors.darkGray)),
+                        color: isBlocked ? AppColors.warning : isToday ? AppColors.red : AppColors.darkGray)),
                 const Spacer(),
-                Text('${entries.length} class${entries.length != 1 ? "es" : ""}',
-                    style: GoogleFonts.inter(fontSize: 11, color: AppColors.lightGray)),
+                if (isBlocked)
+                  Text('Blocked', style: GoogleFonts.inter(fontSize: 11, color: AppColors.warning, fontWeight: FontWeight.w600))
+                else
+                  Text('${entries.length} class${entries.length != 1 ? "es" : ""}',
+                      style: GoogleFonts.inter(fontSize: 11, color: AppColors.lightGray)),
               ])),
-          if (entries.isEmpty)
+          // Show override banners
+          ...blockingOverrides.map((ov) => Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.warning.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+            ),
+            child: Row(children: [
+              const Icon(Icons.block_outlined, size: 13, color: AppColors.warning),
+              const SizedBox(width: 6),
+              Expanded(child: Text('${ov.reason}  (${_fmtTime(ov.startDate)} – ${_fmtTime(ov.endDate)})',
+                  style: GoogleFonts.inter(fontSize: 11, color: AppColors.warning, fontWeight: FontWeight.w600))),
+            ]),
+          )),
+          if (entries.isEmpty && !isBlocked)
             Padding(padding: const EdgeInsets.all(12), child: Text('No scheduled classes', style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)))
-          else
+          else if (entries.isNotEmpty)
             ...entries.map((e) => _entryTile(e)),
+          if (blockingOverrides.isNotEmpty && entries.isEmpty)
+            const SizedBox(height: 8),
         ]),
       );
     }).toList());
   }
 
-  Widget _dayPanel(DateTime day, List<ScheduleEntry> sched) {
+  String _fmtTime(DateTime dt) =>
+      '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+
+  Widget _dayPanel(DateTime day, List<ScheduleEntry> sched, List<RoomOverride> overrides) {
     final dayName = day.weekday <= 6 ? _days[day.weekday - 1] : 'Sunday';
     final entries = sched.where((e) => e.day == dayName).toList()..sort((a, b) => _toMin(a.timeStart).compareTo(_toMin(b.timeStart)));
     return Container(constraints: const BoxConstraints(maxHeight: 260), decoration: BoxDecoration(
@@ -756,6 +865,26 @@ class _RoomCalendarScreenState extends State<RoomCalendarScreen> {
           IconButton(icon: const Icon(Icons.close, size: 18, color: AppColors.lightGray),
               onPressed: () => setState(() => _selected = null)),
         ])),
+        // Override banners for this day
+        ...overrides.where((o) => o.coversDate(day)).map((ov) => Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: AppColors.warning.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.warning.withValues(alpha: 0.5)),
+          ),
+          child: Row(children: [
+            const Icon(Icons.event_busy, size: 14, color: AppColors.warning),
+            const SizedBox(width: 8),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Room Override: ${ov.reason}',
+                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.warning)),
+              Text('${_fmtTime(ov.startDate)} – ${_fmtTime(ov.endDate)}',
+                  style: GoogleFonts.inter(fontSize: 11, color: AppColors.lightGray)),
+            ])),
+          ]),
+        )),
         Divider(height: 1, color: Colors.grey.shade200),
         Expanded(child: entries.isEmpty
             ? Center(child: Text('No classes scheduled for Room ${widget.room.name} on $dayName',

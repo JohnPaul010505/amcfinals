@@ -7,6 +7,53 @@ import '../models/subject.dart';
 import '../models/schedule.dart';
 import '../data/mock_data.dart';
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RoomOverride — represents a blocked room slot (event / meeting / maintenance)
+// ─────────────────────────────────────────────────────────────────────────────
+class RoomOverride {
+  final String id;
+  final String roomId;
+  final String roomName;
+  final String reason;
+  final DateTime startDate;
+  final DateTime endDate;
+
+  RoomOverride({
+    required this.id,
+    required this.roomId,
+    required this.roomName,
+    required this.reason,
+    required this.startDate,
+    required this.endDate,
+  });
+
+  /// True if this override covers any part of [date] (ignores time, day-level check)
+  bool coversDate(DateTime date) {
+    final d = DateTime(date.year, date.month, date.day);
+    final s = DateTime(startDate.year, startDate.month, startDate.day);
+    final e = DateTime(endDate.year, endDate.month, endDate.day);
+    return !d.isBefore(s) && !d.isAfter(e);
+  }
+
+  Map<String, dynamic> toMap() => {
+    'roomId': roomId,
+    'roomName': roomName,
+    'reason': reason,
+    'startDate': startDate.toIso8601String(),
+    'endDate': endDate.toIso8601String(),
+  };
+
+  factory RoomOverride.fromMap(String id, Map<String, dynamic> d) => RoomOverride(
+    id: id,
+    roomId: d['roomId'] ?? '',
+    roomName: d['roomName'] ?? '',
+    reason: d['reason'] ?? '',
+    startDate: DateTime.parse(d['startDate'] ?? DateTime.now().toIso8601String()),
+    endDate: DateTime.parse(d['endDate'] ?? DateTime.now().toIso8601String()),
+  );
+}
+
 class AppState extends ChangeNotifier {
   bool _isLoggedIn = false;
   bool _isAdmin = false;
@@ -19,16 +66,25 @@ class AppState extends ChangeNotifier {
   List<Teacher> _teachers = [];
   List<Room> _rooms = [];
   List<Subject> _subjects = [];
+  List<String> _sections = [];
   List<ScheduleEntry> _scheduleEntries = [];
   List<ScheduleConflict> _conflicts = [];
   List<ChatMessage> _chatMessages = [];
+  List<RoomOverride> _roomOverrides = [];
+  // ── Request-driven state ──────────────────────────────────────────────────
+  Set<String> _cancelledEntryIds = {};
+  Map<String, String> _teacherRequestStatuses = {};
 
   List<Teacher> get teachers => List.unmodifiable(_teachers);
   List<Room> get rooms => List.unmodifiable(_rooms);
   List<Subject> get subjects => List.unmodifiable(_subjects);
+  List<String> get sections => List.unmodifiable(_sections);
   List<ScheduleEntry> get scheduleEntries => List.unmodifiable(_scheduleEntries);
   List<ScheduleConflict> get conflicts => List.unmodifiable(_conflicts);
   List<ChatMessage> get chatMessages => List.unmodifiable(_chatMessages);
+  List<RoomOverride> get roomOverrides => List.unmodifiable(_roomOverrides);
+  Set<String> get cancelledEntryIds => Set.unmodifiable(_cancelledEntryIds);
+  Map<String, String> get teacherRequestStatuses => Map.unmodifiable(_teacherRequestStatuses);
 
   int get availableRooms => _rooms.where((r) => r.status == RoomStatus.available).length;
   int get occupiedRooms => _rooms.where((r) => r.status == RoomStatus.occupied).length;
@@ -41,12 +97,20 @@ class AppState extends ChangeNotifier {
 
   // ── Real-time chat stream subscription ───────────────────────────────────
   StreamSubscription<QuerySnapshot>? _chatSubscription;
+  StreamSubscription<QuerySnapshot>? _scheduleSubscription;
+  StreamSubscription<QuerySnapshot>? _cancelledSubscription;
+  StreamSubscription<QuerySnapshot>? _statusSubscription;
+  StreamSubscription<QuerySnapshot>? _overrideSubscription;
 
   AppState() { _loadData(); }
 
   @override
   void dispose() {
     _chatSubscription?.cancel();
+    _scheduleSubscription?.cancel();
+    _cancelledSubscription?.cancel();
+    _statusSubscription?.cancel();
+    _overrideSubscription?.cancel();
     super.dispose();
   }
 
@@ -56,6 +120,16 @@ class AppState extends ChangeNotifier {
     _teachers = List.from(MockData.teachers);
     _rooms = List.from(MockData.rooms);
     _subjects = List.from(MockData.subjects);
+    _sections = [
+      'BSCS 1-A','BSCS 1-B','BSCS 1-C',
+      'BSCS 2-A','BSCS 2-B','BSCS 2-C',
+      'BSCS 3-A','BSCS 3-B','BSCS 3-C',
+      'BSCS 4-A','BSCS 4-B',
+      'BSIT 1-A','BSIT 1-B',
+      'BSIT 2-A','BSIT 2-B',
+      'BSIT 3-A','BSIT 3-B',
+      'BSIT 4-A','BSIT 4-B',
+    ];
     _scheduleEntries = List.from(MockData.scheduleEntries);
     _conflicts = MockData.conflicts;
     // NOTE: _chatMessages intentionally NOT seeded from MockData —
@@ -68,14 +142,59 @@ class AppState extends ChangeNotifier {
     await _loadTeachersFromFirestore();
     await Future.wait([
       _loadRoomsFromFirestore(),
-      _loadSchedulesFromFirestore(),
+      _loadSectionsFromFirestore(),
     ]);
     _resolveTeacherSubjects();
     _detectConflicts();
     notifyListeners();
 
-    // Start real-time listener for chat messages AFTER other data is ready
+    _subscribeToSchedules();
     _subscribeToChatMessages();
+    _subscribeToCancelledClasses();
+    _subscribeToTeacherRequestStatuses();
+    _subscribeToRoomOverrides();
+  }
+
+  // ── Real-time Firestore listener for schedules ────────────────────────────
+  void _subscribeToSchedules() {
+    _scheduleSubscription?.cancel();
+    _scheduleSubscription = _db
+        .collection('schedules')
+        .snapshots()
+        .listen((snapshot) {
+      final firestoreEntries = <ScheduleEntry>[];
+      for (final doc in snapshot.docs) {
+        final d = doc.data();
+        final teacher = _teachers.cast<Teacher?>().firstWhere(
+                (t) => t!.id == d['teacherId'], orElse: () => null);
+        final room = _rooms.cast<Room?>().firstWhere(
+                (r) => r!.id == d['roomId'], orElse: () => null);
+        final subject = _subjects.cast<Subject?>().firstWhere(
+                (s) => s!.id == d['subjectId'], orElse: () => null);
+        if (teacher == null || room == null || subject == null) continue;
+        firestoreEntries.add(ScheduleEntry(
+          id: doc.id,
+          subject: subject,
+          teacher: teacher,
+          room: room,
+          section: d['section'] ?? '',
+          day: d['day'] ?? '',
+          timeStart: d['timeStart'] ?? '',
+          timeEnd: d['timeEnd'] ?? '',
+          semester: d['semester'] ?? '1st Semester',
+          academicYear: d['academicYear'] ?? '2024-2025',
+          hasConflict: d['hasConflict'] ?? false,
+          createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        ));
+      }
+      final firestoreIds = firestoreEntries.map((e) => e.id).toSet();
+      final mockOnly = _scheduleEntries
+          .where((e) => !firestoreIds.contains(e.id) && !e.id.startsWith('s'))
+          .toList();
+      _scheduleEntries = [...mockOnly, ...firestoreEntries];
+      _detectConflicts();
+      notifyListeners();
+    }, onError: (e) => debugPrint('Schedule stream error: $e'));
   }
 
   // ── Real-time Firestore listener for chat messages ────────────────────────
@@ -107,6 +226,32 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       },
       onError: (e) => debugPrint('Chat stream error: $e'),
+    );
+  }
+
+  // ── Real-time listener: cancelled classes ───────────────────────────────
+  void _subscribeToCancelledClasses() {
+    _cancelledSubscription?.cancel();
+    _cancelledSubscription = _db.collection('cancelled_classes').snapshots().listen(
+          (snap) {
+        _cancelledEntryIds = snap.docs.map((d) => d.id).toSet();
+        notifyListeners();
+      },
+      onError: (e) => debugPrint('Cancelled classes stream error: \$e'),
+    );
+  }
+
+  // ── Real-time listener: teacher request statuses ─────────────────────────
+  void _subscribeToTeacherRequestStatuses() {
+    _statusSubscription?.cancel();
+    _statusSubscription = _db.collection('teacher_request_statuses').snapshots().listen(
+          (snap) {
+        _teacherRequestStatuses = {
+          for (final d in snap.docs) d.id: (d.data()['status'] as String? ?? ''),
+        };
+        notifyListeners();
+      },
+      onError: (e) => debugPrint('Teacher status stream error: \$e'),
     );
   }
 
@@ -215,6 +360,7 @@ class AppState extends ChangeNotifier {
           minRoomCapacity: d['minRoomCapacity'] ?? 30,
           yearLevel: d['yearLevel'] ?? '1st Year',
           semester: d['semester'] ?? '1st Semester',
+          sections: List<String>.from(d['sections'] ?? []),
         );
       }).toList();
       final firestoreCodes = firestoreSubjects.map((s) => s.code).toSet();
@@ -222,45 +368,6 @@ class AppState extends ChangeNotifier {
       _subjects = [...mockOnly, ...firestoreSubjects];
     } catch (e) {
       debugPrint('Error loading subjects from Firestore: $e');
-    }
-  }
-
-  Future<void> _loadSchedulesFromFirestore() async {
-    try {
-      final snap = await _db.collection('schedules').get();
-      if (snap.docs.isEmpty) return;
-      final firestoreEntries = <ScheduleEntry>[];
-      for (final doc in snap.docs) {
-        final d = doc.data();
-        final teacher = _teachers.cast<Teacher?>().firstWhere(
-                (t) => t!.id == d['teacherId'], orElse: () => null);
-        final room = _rooms.cast<Room?>().firstWhere(
-                (r) => r!.id == d['roomId'], orElse: () => null);
-        final subject = _subjects.cast<Subject?>().firstWhere(
-                (s) => s!.id == d['subjectId'], orElse: () => null);
-        if (teacher == null || room == null || subject == null) continue;
-        firestoreEntries.add(ScheduleEntry(
-          id: doc.id,
-          subject: subject,
-          teacher: teacher,
-          room: room,
-          section: d['section'] ?? '',
-          day: d['day'] ?? '',
-          timeStart: d['timeStart'] ?? '',
-          timeEnd: d['timeEnd'] ?? '',
-          semester: d['semester'] ?? '1st Semester',
-          academicYear: d['academicYear'] ?? '2024-2025',
-          hasConflict: d['hasConflict'] ?? false,
-          createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-        ));
-      }
-      if (firestoreEntries.isNotEmpty) {
-        final firestoreIds = firestoreEntries.map((e) => e.id).toSet();
-        final mockOnly = _scheduleEntries.where((e) => !firestoreIds.contains(e.id)).toList();
-        _scheduleEntries = [...mockOnly, ...firestoreEntries];
-      }
-    } catch (e) {
-      debugPrint('Error loading schedules from Firestore: $e');
     }
   }
 
@@ -413,6 +520,56 @@ class AppState extends ChangeNotifier {
     data['yearLevels'] = teacher.yearLevels;
     _db.collection('teachers').doc(teacher.id).set(data, SetOptions(merge: true))
         .catchError((e) => debugPrint('Save teacher error: $e'));
+  }
+
+  // ── Section Actions ─────────────────────────────────────────────────────
+  void addSection(String section) {
+    final trimmed = section.trim();
+    if (trimmed.isEmpty || _sections.contains(trimmed)) return;
+    _sections.add(trimmed);
+    _sections.sort();
+    _saveSectionsToFirestore();
+    notifyListeners();
+  }
+
+  void updateSection(String oldName, String newName) {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    final idx = _sections.indexOf(oldName);
+    if (idx == -1) return;
+    _sections[idx] = trimmed;
+    _sections.sort();
+    _saveSectionsToFirestore();
+    notifyListeners();
+  }
+
+  void deleteSection(String section) {
+    _sections.remove(section);
+    _saveSectionsToFirestore();
+    notifyListeners();
+  }
+
+  Future<void> _loadSectionsFromFirestore() async {
+    try {
+      final doc = await _db.collection('config').doc('sections').get();
+      if (!doc.exists) return;
+      final data = doc.data();
+      if (data == null) return;
+      final firestoreList = List<String>.from(data['list'] ?? []);
+      if (firestoreList.isEmpty) return;
+      // Merge: keep mock defaults + any Firestore-only additions
+      final merged = <String>{..._sections, ...firestoreList}.toList()..sort();
+      _sections = merged;
+    } catch (e) {
+      debugPrint('Error loading sections from Firestore: $e');
+    }
+  }
+
+  void _saveSectionsToFirestore() {
+    _db.collection('config').doc('sections').set(
+      {'list': _sections, 'updatedAt': FieldValue.serverTimestamp()},
+      SetOptions(merge: true),
+    ).catchError((e) => debugPrint('Save sections error: $e'));
   }
 
   // ── Subject Actions ──────────────────────────────────────────────────────
@@ -707,15 +864,26 @@ class AppState extends ChangeNotifier {
     final p = _parseRequestMessage(message);
     final day = _extractDay(p['date'] ?? '');
     if (day.isEmpty) return;
-    final removed = _scheduleEntries
-        .where((e) => e.teacher.id == teacherId && e.day == day)
-        .toList();
-    for (final e in removed) {
-      _scheduleEntries.removeWhere((s) => s.id == e.id);
-      _db.collection('schedules').doc(e.id).delete().catchError((_) {});
+    // Mark all entries for that teacher+day as cancelled (shown in dashboard)
+    for (final e in _scheduleEntries) {
+      if (e.teacher.id == teacherId && e.day == day) {
+        _cancelledEntryIds.add(e.id);
+        _db.collection('cancelled_classes').doc(e.id).set({
+          'entryId': e.id,
+          'teacherId': teacherId,
+          'day': day,
+          'reason': 'absent',
+          'cancelledAt': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
     }
+    _teacherRequestStatuses[teacherId] = 'Absent';
+    _db.collection('teacher_request_statuses').doc(teacherId).set({
+      'status': 'Absent',
+      'updatedAt': FieldValue.serverTimestamp(),
+    }).catchError((_) {});
     _detectConflicts();
-    debugPrint('Absence approved: removed ${removed.length} entries on $day for teacher $teacherId');
+    debugPrint('Absence approved: marked entries on \$day as absent for teacher \$teacherId');
   }
 
   void _handleCancelClassApproval(String teacherId, String message) {
@@ -723,14 +891,30 @@ class AppState extends ChangeNotifier {
     final day = _extractDay(p['date'] ?? '');
     final code = _extractSubjectCode(p['subject'] ?? '');
     if (day.isEmpty) return;
-    _scheduleEntries.removeWhere((e) {
+    // Mark matching entries as cancelled — keep them in schedule for dashboard display
+    for (final e in _scheduleEntries) {
       final matchTeacher = e.teacher.id == teacherId;
       final matchDay = e.day == day;
       final matchSubject = code.isEmpty || e.subject.code.startsWith(code);
-      return matchTeacher && matchDay && matchSubject;
-    });
+      if (matchTeacher && matchDay && matchSubject) {
+        _cancelledEntryIds.add(e.id);
+        _db.collection('cancelled_classes').doc(e.id).set({
+          'entryId': e.id,
+          'teacherId': teacherId,
+          'day': day,
+          'subjectCode': code,
+          'reason': 'cancelled',
+          'cancelledAt': FieldValue.serverTimestamp(),
+        }).catchError((_) {});
+      }
+    }
+    _teacherRequestStatuses[teacherId] = 'Class Cancelled';
+    _db.collection('teacher_request_statuses').doc(teacherId).set({
+      'status': 'Class Cancelled',
+      'updatedAt': FieldValue.serverTimestamp(),
+    }).catchError((_) {});
     _detectConflicts();
-    debugPrint('Cancel class approved: removed entries on $day (subject: $code) for $teacherId');
+    debugPrint('Cancel class approved: marked \$day (\$code) as cancelled for \$teacherId');
   }
 
   void _handleScheduleChangeApproval(String teacherId, String message) {
@@ -743,12 +927,25 @@ class AppState extends ChangeNotifier {
       final e = _scheduleEntries[i];
       if (e.teacher.id == teacherId && e.day == currentDay &&
           (code.isEmpty || e.subject.code.startsWith(code))) {
-        _scheduleEntries[i] = e.copyWith(day: newDay, updatedAt: DateTime.now());
-        _saveScheduleToFirestore(_scheduleEntries[i]);
+        // Conflict check before applying the day change
+        final wouldConflict = _scheduleEntries.any((other) =>
+        other.id != e.id &&
+            other.day == newDay &&
+            _slotsOverlap(e.timeStart, e.timeEnd, other.timeStart, other.timeEnd) &&
+            (other.teacher.id == teacherId || other.room.id == e.room.id));
+        if (!wouldConflict) {
+          _scheduleEntries[i] = e.copyWith(day: newDay, updatedAt: DateTime.now());
+          _saveScheduleToFirestore(_scheduleEntries[i]);
+        }
       }
     }
+    _teacherRequestStatuses[teacherId] = 'Schedule Changed';
+    _db.collection('teacher_request_statuses').doc(teacherId).set({
+      'status': 'Schedule Changed',
+      'updatedAt': FieldValue.serverTimestamp(),
+    }).catchError((_) {});
     _detectConflicts();
-    debugPrint('Schedule change approved: moved entries from $currentDay → $newDay for $teacherId');
+    debugPrint('Schedule change approved: moved entries from \$currentDay → \$newDay for \$teacherId');
   }
 
   void _handleAdvanceClassApproval(String teacherId, String message) {
@@ -761,12 +958,25 @@ class AppState extends ChangeNotifier {
       final e = _scheduleEntries[i];
       if (e.teacher.id == teacherId && e.day == originalDay &&
           (code.isEmpty || e.subject.code.startsWith(code))) {
-        _scheduleEntries[i] = e.copyWith(day: newDay, updatedAt: DateTime.now());
-        _saveScheduleToFirestore(_scheduleEntries[i]);
+        // Conflict check before applying the advance
+        final wouldConflict = _scheduleEntries.any((other) =>
+        other.id != e.id &&
+            other.day == newDay &&
+            _slotsOverlap(e.timeStart, e.timeEnd, other.timeStart, other.timeEnd) &&
+            (other.teacher.id == teacherId || other.room.id == e.room.id));
+        if (!wouldConflict) {
+          _scheduleEntries[i] = e.copyWith(day: newDay, updatedAt: DateTime.now());
+          _saveScheduleToFirestore(_scheduleEntries[i]);
+        }
       }
     }
+    _teacherRequestStatuses[teacherId] = 'Advance Scheduled';
+    _db.collection('teacher_request_statuses').doc(teacherId).set({
+      'status': 'Advance Scheduled',
+      'updatedAt': FieldValue.serverTimestamp(),
+    }).catchError((_) {});
     _detectConflicts();
-    debugPrint('Advance class approved: moved $originalDay → $newDay for $teacherId');
+    debugPrint('Advance class approved: moved \$originalDay → \$newDay for \$teacherId');
   }
 
   void _handleRoomRequestApproval(String teacherId, String message) {
@@ -790,45 +1000,231 @@ class AppState extends ChangeNotifier {
     }
   }
 
+
+  // ── Real-time listener: room overrides ───────────────────────────────────
+  void _subscribeToRoomOverrides() {
+    _overrideSubscription?.cancel();
+    _overrideSubscription = _db.collection('room_overrides').snapshots().listen(
+          (snap) {
+        _roomOverrides = snap.docs
+            .map((d) => RoomOverride.fromMap(d.id, d.data()))
+            .toList();
+        notifyListeners();
+      },
+      onError: (e) => debugPrint('Room overrides stream error: \$e'),
+    );
+  }
+
+  // Add a room override, persist to Firestore, and notify affected teachers.
+  Future<void> addRoomOverride(RoomOverride override) async {
+    try {
+      // Save to Firestore — real-time stream updates _roomOverrides automatically.
+      // No optimistic local update here to prevent duplicates.
+      final ref = await _db.collection('room_overrides').add(override.toMap());
+      // Mark the room as event-blocked in Firestore + local state
+      updateRoomStatus(override.roomId, RoomStatus.event, eventNote: override.reason);
+      // Notify affected teachers with the Firestore-assigned ID
+      _notifyAffectedTeachers(RoomOverride.fromMap(ref.id, override.toMap()));
+    } catch (e) {
+      debugPrint('addRoomOverride error: $e');
+    }
+  }
+
+  // Delete a room override by ID.
+  Future<void> deleteRoomOverride(String overrideId) async {
+    _roomOverrides = _roomOverrides.where((o) => o.id != overrideId).toList();
+    notifyListeners();
+    await _db.collection('room_overrides').doc(overrideId).delete().catchError((_) {});
+  }
+
+  // Notify teachers affected by a room override.
+  void _notifyAffectedTeachers(RoomOverride override) {
+    // Collect days spanned by the override
+    final days = <String>{};
+    var cursor = DateTime(override.startDate.year, override.startDate.month, override.startDate.day);
+    final last = DateTime(override.endDate.year, override.endDate.month, override.endDate.day);
+    const dayNames = {1:'Monday',2:'Tuesday',3:'Wednesday',4:'Thursday',5:'Friday',6:'Saturday'};
+    while (!cursor.isAfter(last)) {
+      final name = dayNames[cursor.weekday];
+      if (name != null) days.add(name);
+      cursor = cursor.add(const Duration(days: 1));
+    }
+
+    // Find schedule entries that use this room on those days
+    final affected = _scheduleEntries.where((e) =>
+    e.room.id == override.roomId && days.contains(e.day)).toList();
+
+    // Group by teacher and send one notification per teacher
+    final notified = <String>{};
+    for (final entry in affected) {
+      final teacherId = entry.teacher.id;
+      if (notified.contains(teacherId)) continue;
+      notified.add(teacherId);
+
+      final msgId = 'sys_${DateTime.now().millisecondsSinceEpoch}_$teacherId';
+      final startStr = _fmtDate(override.startDate);
+      final endStr = _fmtDate(override.endDate);
+      final subjectCode = entry.subject.code;
+      final dayName = entry.day;
+      final roomName = override.roomName;
+      final reason = override.reason;
+      final msgText = '\u26a0\ufe0f ROOM OVERRIDE NOTICE\n\n'
+          '\ud83d\udead Room: $roomName\n'
+          '\ud83d\udcc5 Period: $startStr \u2013 $endStr\n'
+          '\ud83d\udccb Reason: $reason\n\n'
+          'Your class $subjectCode on $dayName is affected. '
+          'Please contact the admin to reschedule or confirm a new room.';
+
+      _db.collection('teacher_notifications').doc(msgId).set({
+        'teacherId': teacherId,
+        'senderId': 'system',
+        'senderName': 'System',
+        'message': msgText,
+        'isFromTeacher': false,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isResolved': false,
+        'overrideId': override.id,
+      }).catchError((_) {});
+    }
+    if (notified.isNotEmpty) {
+      debugPrint('Override notification sent to ${notified.length} teacher(s)');
+    }
+  }
+
+  String _fmtDate(DateTime dt) {
+    final y = dt.year;
+    final mo = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final h = dt.hour.toString().padLeft(2, '0');
+    final mi = dt.minute.toString().padLeft(2, '0');
+    return '$y-$mo-$d $h:$mi';
+  }
+
+  // Get overrides for a specific room.
+  List<RoomOverride> getRoomOverrides(String roomId) =>
+      _roomOverrides.where((o) => o.roomId == roomId).toList();
+
+
+  // ── Manual refresh — re-fetches all Firestore collections ───────────────
+  Future<void> refreshAllData() async {
+    await Future.wait([
+      _loadSubjectsFromFirestore(),
+      _loadRoomsFromFirestore(),
+      _loadSectionsFromFirestore(),
+    ]);
+    await _loadTeachersFromFirestore();
+    _resolveTeacherSubjects();
+    _detectConflicts();
+    notifyListeners();
+  }
+
   // ── Auto-Scheduler ───────────────────────────────────────────────────────
+  /// Only removes and re-assigns entries that are part of a conflict.
+  /// Non-conflicting schedules are left untouched.
   Future<int> runAutoScheduler() async {
     await Future.delayed(const Duration(seconds: 3));
-    final days = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
-    final timeSlots = [['07:30','09:00'],['09:00','10:30'],['10:30','12:00'],['13:00','14:30'],['14:30','16:00'],['16:00','17:30']];
-    int generated = 0;
-    for (final subject in _subjects) {
-      final compatibleTeachers = _teachers.where((t) =>
-      t.status == TeacherStatus.active &&
-          t.expertise.any((e) => subject.requiredExpertise.contains(e)) &&
-          t.currentUnits + subject.units <= t.maxUnits).toList();
-      final compatibleRooms = _rooms.where((r) =>
-      r.status == RoomStatus.available &&
-          subject.matchesRoom(r.type) &&
-          r.capacity >= subject.minRoomCapacity).toList();
-      if (compatibleTeachers.isEmpty || compatibleRooms.isEmpty) continue;
-      final teacher = compatibleTeachers.first;
-      final room = compatibleRooms.first;
-      for (final day in days) {
-        if (!teacher.availableDays.contains(day)) continue;
-        for (final slot in timeSlots) {
-          final entry = ScheduleEntry(
-            id: 'auto_${DateTime.now().millisecondsSinceEpoch}_$generated',
-            subject: subject, teacher: teacher, room: room,
-            section: '${subject.department.substring(0, 2).toUpperCase()} 1-A',
-            day: day, timeStart: slot[0], timeEnd: slot[1],
-            semester: '1st Semester', academicYear: '2024-2025',
-            hasConflict: false, createdAt: DateTime.now(),
-          );
-          _scheduleEntries.add(entry);
-          _saveScheduleToFirestore(entry);
-          generated++;
-          break;
-        }
-        break;
+
+    // ── Step 1: Collect all entry IDs that are in a conflict ──────────────
+    final conflictEntryIds = <String>{};
+    for (final c in _conflicts) {
+      if (!c.isResolved) {
+        conflictEntryIds.add(c.conflictingEntry1.id);
+        conflictEntryIds.add(c.conflictingEntry2.id);
       }
     }
+
+    // If no conflicts, nothing to fix — return 0 immediately
+    if (conflictEntryIds.isEmpty) {
+      notifyListeners();
+      return 0;
+    }
+
+    // ── Step 2: Remove conflicting entries from memory + Firestore ─────────
+    final toReschedule = _scheduleEntries
+        .where((e) => conflictEntryIds.contains(e.id))
+        .toList();
+
+    for (final e in toReschedule) {
+      _scheduleEntries.removeWhere((s) => s.id == e.id);
+      _db.collection('schedules').doc(e.id).delete().catchError((_) {});
+    }
+
+    // ── Step 3: Re-assign each affected entry to a conflict-free slot ──────
+    final days = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+    final timeSlots = [
+      ['07:30','09:00'],['09:00','10:30'],['10:30','12:00'],
+      ['13:00','14:30'],['14:30','16:00'],['16:00','17:30'],
+    ];
+    int generated = 0;
+
+    for (final original in toReschedule) {
+      // Prefer the original teacher; fall back to any compatible one
+      final candidates = [
+        original.teacher,
+        ..._teachers.where((t) =>
+        t.id != original.teacher.id &&
+            t.status == TeacherStatus.active &&
+            t.expertise.any((e) => original.subject.requiredExpertise.contains(e))),
+      ];
+
+      bool placed = false;
+      for (final teacher in candidates) {
+        if (placed) break;
+        // Prefer the original room; fall back to any compatible one
+        final rooms = [
+          original.room,
+          ..._rooms.where((r) =>
+          r.id != original.room.id &&
+              original.subject.matchesRoom(r.type) &&
+              r.capacity >= original.subject.minRoomCapacity),
+        ];
+        for (final room in rooms) {
+          if (placed) break;
+          for (final day in days) {
+            if (!teacher.availableDays.contains(day)) continue;
+            if (placed) break;
+            for (final slot in timeSlots) {
+              // Slot is free if neither this teacher nor this room is taken
+              final taken = _scheduleEntries.any((e) =>
+              e.day == day &&
+                  _slotsOverlap(e.timeStart, e.timeEnd, slot[0], slot[1]) &&
+                  (e.teacher.id == teacher.id || e.room.id == room.id));
+              if (!taken) {
+                final entry = ScheduleEntry(
+                  id: 'auto_${DateTime.now().millisecondsSinceEpoch}_$generated',
+                  subject: original.subject,
+                  teacher: teacher,
+                  room: room,
+                  section: original.section,
+                  day: day,
+                  timeStart: slot[0],
+                  timeEnd: slot[1],
+                  semester: original.semester,
+                  academicYear: original.academicYear,
+                  hasConflict: false,
+                  createdAt: DateTime.now(),
+                );
+                _scheduleEntries.add(entry);
+                _saveScheduleToFirestore(entry);
+                generated++;
+                placed = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
     _detectConflicts();
     notifyListeners();
     return generated;
+  }
+
+  /// Checks if two time ranges (HH:mm strings) overlap.
+  bool _slotsOverlap(String s1, String e1, String s2, String e2) {
+    final start1 = _toMin(s1), end1 = _toMin(e1);
+    final start2 = _toMin(s2), end2 = _toMin(e2);
+    return start1 < end2 && start2 < end1;
   }
 }

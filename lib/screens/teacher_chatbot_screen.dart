@@ -33,15 +33,13 @@ class _TeacherChatbotScreenState extends State<TeacherChatbotScreen>
     _QuickReply('Schedule Change', Icons.swap_horiz_outlined,      'reschedule'),
     _QuickReply('Advance Class',   Icons.event_available_outlined, 'advance'),
     _QuickReply('Cancel Class',    Icons.event_busy_outlined,      'cancel'),
-    _QuickReply('Room Info',       Icons.meeting_room_outlined,    'room'),
   ];
 
   static const String _welcomeText =
       'Hello! I\'m your Smart Schedule Assistant. I can help you with:\n\n'
       '• Reporting absence or emergency\n'
       '• Requesting schedule changes\n'
-      '• Advancing or cancelling a class\n'
-      '• Checking room availability\n\n'
+      '• Advancing or cancelling a class\n\n'
       'Tap any option below or type your concern.';
 
   AppState? _appStateRef;
@@ -128,6 +126,7 @@ class _TeacherChatbotScreenState extends State<TeacherChatbotScreen>
       final note = (msg.adminResponse ?? '').trim();
       _localMessages.add(_ChatBubble(
         isBot: true,
+        isAdminResponse: true,
         text: approved
             ? '✅ Your request has been APPROVED!\n\n'
             '${note.isNotEmpty ? "💬 Admin note: ${note}\n\n" : ""}'
@@ -165,8 +164,11 @@ class _TeacherChatbotScreenState extends State<TeacherChatbotScreen>
           TextButton(onPressed: () => Navigator.pop(dCtx),
               child: Text('Cancel', style: GoogleFonts.inter())),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(dCtx);
+              // Small delay ensures dialog pop completes before setState
+              await Future.delayed(const Duration(milliseconds: 50));
+              if (!mounted) return;
               setState(() {
                 _localMessages.clear();
                 _localMessages.add(_ChatBubble(isBot: true, text: _welcomeText, time: DateTime.now()));
@@ -628,7 +630,7 @@ class _TeacherChatbotScreenState extends State<TeacherChatbotScreen>
       case 'reschedule': _showScheduleChangeDialog();  break;
       case 'advance':    _showAdvanceClassDialog();    break;
       case 'cancel':     _showCancelClassDialog();     break;
-      case 'room':       _showRoomInfoDialog();        break;
+
     }
   }
 
@@ -714,11 +716,10 @@ class _TeacherChatbotScreenState extends State<TeacherChatbotScreen>
       return _BotResponse(message: 'To advance a class, tap "Advance Class" below and fill in the subject, original date, new date/time, and reason.', isRequest: false);
     if (msg.contains('cancel'))
       return _BotResponse(message: 'To cancel a class, tap "Cancel Class" below and provide the subject, date, time, and reason.', isRequest: false);
-    if (msg.contains('room') || msg.contains('availability') || msg.contains('classroom'))
-      return _BotResponse(message: 'To request a room, tap "Room Info" below and fill in the room name, date, time, and purpose.', isRequest: false);
+
     // Greetings and unrelated messages — redirect only, never log to admin
     return _BotResponse(
-      message: 'Hi! 👋 I can only assist with scheduling concerns.\n\nPlease use the quick buttons below:\n• 🤒 Report Absence\n• 🔄 Schedule Change\n• ⏩ Advance Class\n• ❌ Cancel Class\n• 🏫 Room Info',
+      message: 'Hi! 👋 I can only assist with scheduling concerns.\n\nPlease use the quick buttons below:\n• 🤒 Report Absence\n• 🔄 Schedule Change\n• ⏩ Advance Class\n• ❌ Cancel Class',
       isRequest: false,
     );
   }
@@ -1043,7 +1044,7 @@ class _MessageBubble extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: bubble.isBot ? Colors.white.withValues(alpha: 0.88) : AppColors.darkGray.withValues(alpha: 0.88),
+              color: bubble.isBot ? Colors.white.withValues(alpha: 0.50) : AppColors.darkGray.withValues(alpha: 0.50),
               border: bubble.isBot ? Border.all(color: Colors.black.withValues(alpha: 0.08), width: 1) : null,
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(16), topRight: const Radius.circular(16),
@@ -1105,7 +1106,7 @@ class _TypingIndicatorState extends State<_TypingIndicator> with TickerProviderS
       const SizedBox(width: 8),
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.88),
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.50),
           borderRadius: const BorderRadius.only(topLeft: Radius.circular(16), topRight: Radius.circular(16),
               bottomRight: Radius.circular(16), bottomLeft: Radius.circular(4)),
         ),
@@ -1154,11 +1155,20 @@ class _ChatBubble {
   final String text;
   final DateTime time;
   final bool isRequest;
-  const _ChatBubble({required this.isBot, required this.text, required this.time, this.isRequest = false});
+  final bool isAdminResponse;
+  const _ChatBubble({
+    required this.isBot,
+    required this.text,
+    required this.time,
+    this.isRequest = false,
+    this.isAdminResponse = false,
+  });
 
   Map<String, dynamic> toMap() => {
     'isBot': isBot, 'text': text,
-    'time': time.millisecondsSinceEpoch, 'isRequest': isRequest,
+    'time': time.millisecondsSinceEpoch,
+    'isRequest': isRequest,
+    'isAdminResponse': isAdminResponse,
   };
 
   static _ChatBubble fromMap(Map<String, dynamic> m) => _ChatBubble(
@@ -1166,6 +1176,7 @@ class _ChatBubble {
     text: m['text'] as String,
     time: DateTime.fromMillisecondsSinceEpoch(m['time'] as int),
     isRequest: (m['isRequest'] as bool?) ?? false,
+    isAdminResponse: (m['isAdminResponse'] as bool?) ?? false,
   );
 }
 

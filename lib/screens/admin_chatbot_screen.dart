@@ -84,8 +84,8 @@ class _AdminChatbotScreenState extends State<AdminChatbotScreen> {
   }
 
   void _handleApprove(BuildContext context, AppState state, ChatMessage msg, String response) {
-    state.respondToChat(msg.id, response);
-    // Parse what the AI did from the message content
+    // approveTeacherRequest handles the auto-action AND marks resolved in Firestore
+    state.approveTeacherRequest(msg, response);
     final aiAction = _parseAiAction(msg.message);
     _showAiActionPopup(context, msg, aiAction, approved: true);
   }

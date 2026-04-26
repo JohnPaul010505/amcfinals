@@ -152,8 +152,8 @@ class _SubjectManagementScreenState extends State<SubjectManagementScreen> {
                           existing: _editingSubject,
                           state: state,
                           onSaved: (s) {
-                            if (_editingSubject == null) state.addSubject(s);
-                            else state.updateSubject(s);
+                            if (_editingSubject == null) { state.addSubject(s); }
+                            else { state.updateSubject(s); }
                             setState(() { _showForm = false; _editingSubject = null; _selected = s; });
                             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                               content: Text(_editingSubject == null ? '${s.code} added.' : '${s.code} updated.', style: GoogleFonts.inter()),
@@ -202,32 +202,37 @@ class _SubjectManagementScreenState extends State<SubjectManagementScreen> {
               padding: const EdgeInsets.only(bottom: 60),
               child: Material(
                 color: Colors.transparent,
-                child: Container(
-                  width: MediaQuery.sizeOf(ctx).width * 0.92,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(16),
-                      bottomLeft: Radius.circular(16),
+                // Re-provide the same AppState singleton into the dialog's
+                // isolated context tree — mirrors fix in room_availability_screen.
+                child: ChangeNotifierProvider<AppState>.value(
+                  value: state,
+                  child: Container(
+                    width: MediaQuery.sizeOf(ctx).width * 0.92,
+                    height: double.infinity,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(16),
+                        bottomLeft: Radius.circular(16),
+                      ),
                     ),
-                  ),
-                  child: _SubjectFormPanel(
-                    key: ValueKey(editing?.id ?? 'new'),
-                    existing: editing,
-                    state: state,
-                    onSaved: (s) {
-                      if (editing == null) { state.addSubject(s); }
-                      else { state.updateSubject(s); }
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(editing == null ? '${s.name} added.' : '${s.name} updated.', style: GoogleFonts.inter()),
-                        backgroundColor: AppColors.available,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ));
-                    },
-                    onCancel: () => Navigator.pop(ctx),
+                    child: _SubjectFormPanel(
+                      key: ValueKey(editing?.id ?? 'new'),
+                      existing: editing,
+                      state: state,
+                      onSaved: (s) {
+                        if (editing == null) { state.addSubject(s); }
+                        else { state.updateSubject(s); }
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(editing == null ? '${s.name} added.' : '${s.name} updated.', style: GoogleFonts.inter()),
+                          backgroundColor: AppColors.available,
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ));
+                      },
+                      onCancel: () => Navigator.pop(ctx),
+                    ),
                   ),
                 ),
               ),
@@ -317,20 +322,11 @@ class _SubjectManagementScreenState extends State<SubjectManagementScreen> {
     bool computers = existing?.requiresComputers ?? false;
     String yearLevel = existing?.yearLevel ?? '1st Year';
     String semester = existing?.semester ?? '1st Semester';
-    final List<String> selSections = [];
+    final List<String> selSections = List<String>.from(existing?.sections ?? []);
 
     const yearLevels = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
     const semesters = ['1st Semester', '2nd Semester', 'Summer'];
-    const allSections = [
-      'BSCS 1-A', 'BSCS 1-B', 'BSCS 1-C',
-      'BSCS 2-A', 'BSCS 2-B', 'BSCS 2-C',
-      'BSCS 3-A', 'BSCS 3-B', 'BSCS 3-C',
-      'BSCS 4-A', 'BSCS 4-B',
-      'BSIT 1-A', 'BSIT 1-B',
-      'BSIT 2-A', 'BSIT 2-B',
-      'BSIT 3-A', 'BSIT 3-B',
-      'BSIT 4-A', 'BSIT 4-B',
-    ];
+    final allSections = state.sections;
 
     bool saving = false;
     String? err;
@@ -622,6 +618,7 @@ class _SubjectManagementScreenState extends State<SubjectManagementScreen> {
                       minRoomCapacity: int.tryParse(capCtrl.text) ?? 30,
                       yearLevel: yearLevel,
                       semester: semester,
+                      sections: List<String>.from(selSections),
                     );
 
                     if (existing == null) {
@@ -834,6 +831,28 @@ class _SubjectDetailPanel extends StatelessWidget {
                   child: Text(e,
                       style: GoogleFonts.inter(
                           fontSize: 12, color: subjColor, fontWeight: FontWeight.w500)),
+                )).toList(),
+              ),
+              const SizedBox(height: 14),
+            ],
+
+            // ── Sections ────────────────────────────────────────────────
+            if (subject.sections.isNotEmpty) ...[
+              _sectionLbl('Sections'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6, runSpacing: 6,
+                children: subject.sections.map((sec) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.borderGray),
+                  ),
+                  child: Text(sec,
+                      style: GoogleFonts.inter(
+                          fontSize: 11, fontWeight: FontWeight.w500,
+                          color: AppColors.midGray)),
                 )).toList(),
               ),
               const SizedBox(height: 14),
@@ -1081,16 +1100,7 @@ class _SubjectFormPanelState extends State<_SubjectFormPanel> {
 
   static const _yearLevels = ['1st Year','2nd Year','3rd Year','4th Year'];
   static const _semesters  = ['1st Semester','2nd Semester','Summer'];
-  static const _allSections = [
-    'BSCS 1-A','BSCS 1-B','BSCS 1-C',
-    'BSCS 2-A','BSCS 2-B','BSCS 2-C',
-    'BSCS 3-A','BSCS 3-B','BSCS 3-C',
-    'BSCS 4-A','BSCS 4-B',
-    'BSIT 1-A','BSIT 1-B',
-    'BSIT 2-A','BSIT 2-B',
-    'BSIT 3-A','BSIT 3-B',
-    'BSIT 4-A','BSIT 4-B',
-  ];
+  // Sections loaded live from AppState — see SectionsManagementScreen.
 
   @override
   void initState() {
@@ -1109,11 +1119,12 @@ class _SubjectFormPanelState extends State<_SubjectFormPanel> {
     _computers = e?.requiresComputers ?? false;
     _yearLevel = e?.yearLevel ?? '1st Year';
     _semester  = e?.semester ?? '1st Semester';
+    if (e != null && e.sections.isNotEmpty) _sections.addAll(e.sections);
   }
 
   @override
   void dispose() {
-    for (final c in [_code,_name,_desc,_dept,_units,_hours,_cap,_exp]) c.dispose();
+    for (final c in [_code,_name,_desc,_dept,_units,_hours,_cap,_exp]) { c.dispose(); }
     super.dispose();
   }
 
@@ -1137,6 +1148,7 @@ class _SubjectFormPanelState extends State<_SubjectFormPanel> {
       minRoomCapacity: int.tryParse(_cap.text) ?? 30,
       yearLevel: _yearLevel,
       semester: _semester,
+      sections: List<String>.from(_sections),
     );
     widget.onSaved(s);
   }
@@ -1243,25 +1255,28 @@ class _SubjectFormPanelState extends State<_SubjectFormPanel> {
               // Sections
               _lbl('Sections (select all that apply)'),
               const SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: _allSections.map((sec) {
-                final sel = _sections.contains(sec);
-                return GestureDetector(
-                  onTap: () => setState(() => sel ? _sections.remove(sec) : _sections.add(sec)),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: sel ? const Color(0xFFCC0000).withValues(alpha: 0.1) : Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: sel ? const Color(0xFFCC0000) : AppColors.borderGray, width: sel ? 1.5 : 1),
+              Consumer<AppState>(builder: (ctx, liveState, _) {
+                final allSections = liveState.sections;
+                return Wrap(spacing: 6, runSpacing: 6, children: allSections.map((sec) {
+                  final sel = _sections.contains(sec);
+                  return GestureDetector(
+                    onTap: () => setState(() => sel ? _sections.remove(sec) : _sections.add(sec)),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: sel ? const Color(0xFFCC0000).withValues(alpha: 0.1) : Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: sel ? const Color(0xFFCC0000) : AppColors.borderGray, width: sel ? 1.5 : 1),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (sel) ...[const Icon(Icons.check, size: 11, color: Color(0xFFCC0000)), const SizedBox(width: 4)],
+                        Text(sec, style: GoogleFonts.inter(fontSize: 11, fontWeight: sel ? FontWeight.w600 : FontWeight.w400, color: sel ? const Color(0xFFCC0000) : AppColors.midGray)),
+                      ]),
                     ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (sel) ...[const Icon(Icons.check, size: 11, color: Color(0xFFCC0000)), const SizedBox(width: 4)],
-                      Text(sec, style: GoogleFonts.inter(fontSize: 11, fontWeight: sel ? FontWeight.w600 : FontWeight.w400, color: sel ? const Color(0xFFCC0000) : AppColors.midGray)),
-                    ]),
-                  ),
-                );
-              }).toList()),
+                  );
+                }).toList());
+              }),
               const SizedBox(height: 16),
 
               // Required Expertise

@@ -9,6 +9,7 @@ import 'room_availability_screen.dart';
 import 'teacher_management_screen.dart';
 import 'subject_management_screen.dart';
 import 'schedule_screen.dart';
+import 'sections_management_screen.dart';
 import 'export_reports_screen.dart';
 import 'profile_screen.dart';
 
@@ -34,6 +35,7 @@ class _AdminShellState extends State<AdminShell> {
     _NavItem(Icons.meeting_room_outlined,  Icons.meeting_room,   'Rooms'),
     _NavItem(Icons.people_outline,         Icons.people,         'Teachers'),
     _NavItem(Icons.book_outlined,          Icons.book,           'Subjects'),
+    _NavItem(Icons.grid_view_outlined,     Icons.grid_view,      'Sections'),
     _NavItem(Icons.calendar_month_outlined,Icons.calendar_month, 'Schedule'),
     _NavItem(Icons.bar_chart_outlined,     Icons.bar_chart,      'Reports'),
     _NavItem(Icons.person_outline,         Icons.person,         'Profile'),
@@ -44,6 +46,7 @@ class _AdminShellState extends State<AdminShell> {
     const RoomAvailabilityScreen(),
     const TeacherManagementScreen(),
     const SubjectManagementScreen(),
+    const SectionsManagementScreen(),
     const ScheduleScreen(),
     const ExportReportsScreen(),
     const ProfileScreen(),

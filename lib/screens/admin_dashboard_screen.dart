@@ -6,7 +6,7 @@ import '../providers/app_state.dart';
 import '../theme/app_theme.dart';
 import '../models/room.dart';
 import '../models/schedule.dart';
-import 'auto_scheduler_screen.dart';
+import 'conflict_resolver_screen.dart';
 import 'conflict_detection_screen.dart';
 import 'admin_chatbot_screen.dart';
 import 'room_availability_screen.dart';
@@ -124,12 +124,12 @@ class AdminDashboardBody extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 10),
                                   _QuickActionButton(
-                                    icon: Icons.auto_mode_outlined,
-                                    label: 'Auto Schedule',
+                                    icon: Icons.build_circle_outlined,
+                                    label: 'Conflict Resolver',
                                     onTap: () => Navigator.push(
                                       ctx,
                                       MaterialPageRoute(
-                                        builder: (_) => const AutoSchedulerScreen(),
+                                        builder: (_) => const ConflictResolverScreen(),
                                       ),
                                     ),
                                   ),
@@ -1524,27 +1524,8 @@ class _ApproveSectionState extends State<_ApproveSection> {
 // ─────────────────────────────────────────────────────────────────────────────
 // ROOM OVERRIDE DIALOG
 // ─────────────────────────────────────────────────────────────────────────────
-class _RoomOverride {
-  final String id;
-  final String roomId;
-  final String roomName;
-  final String reason;
-  final DateTime startDate;
-  final DateTime endDate;
-
-  _RoomOverride({
-    required this.id,
-    required this.roomId,
-    required this.roomName,
-    required this.reason,
-    required this.startDate,
-    required this.endDate,
-  });
-}
-
 class _RoomOverrideDialog extends StatefulWidget {
   final AppState state;
-
   const _RoomOverrideDialog({required this.state});
 
   @override
@@ -1553,29 +1534,11 @@ class _RoomOverrideDialog extends StatefulWidget {
 
 class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
   bool _showAddForm = false;
+  bool _saving = false;
   String? _selectedRoomId;
   final _reasonCtrl = TextEditingController();
   DateTime? _startDate;
   DateTime? _endDate;
-
-  final List<_RoomOverride> _overrides = [
-    _RoomOverride(
-      id: 'ov1',
-      roomId: 'r2',
-      roomName: 'Room 202',
-      reason: 'Faculty Meeting',
-      startDate: DateTime(2026, 3, 20, 13, 0),
-      endDate: DateTime(2026, 3, 20, 15, 0),
-    ),
-    _RoomOverride(
-      id: 'ov2',
-      roomId: 'r5',
-      roomName: 'Room 301',
-      reason: 'Special Seminar Event',
-      startDate: DateTime(2026, 3, 22, 8, 0),
-      endDate: DateTime(2026, 3, 22, 17, 0),
-    ),
-  ];
 
   @override
   void dispose() {
@@ -1593,46 +1556,68 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
     if (date == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
     if (time == null || !mounted) return;
-    final dt = DateTime(date.year, date.month, date.day, time.hour, time.minute);
     setState(() {
-      if (isStart) _startDate = dt;
-      else _endDate = dt;
+      if (isStart) _startDate = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      else _endDate = DateTime(date.year, date.month, date.day, time.hour, time.minute);
     });
   }
 
-  void _addOverride() {
-    if (_selectedRoomId == null || _reasonCtrl.text.trim().isEmpty || _startDate == null || _endDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Please fill in all fields', style: GoogleFonts.inter()),
-          backgroundColor: AppColors.conflict,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
+  Future<void> _addOverride() async {
+    if (_selectedRoomId == null || _reasonCtrl.text.trim().isEmpty ||
+        _startDate == null || _endDate == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Please fill in all fields', style: GoogleFonts.inter()),
+        backgroundColor: AppColors.conflict,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ));
       return;
     }
-    final room = widget.state.rooms.firstWhere((r) => r.id == _selectedRoomId, orElse: () => widget.state.rooms.first);
-    setState(() {
-      _overrides.add(_RoomOverride(
-        id: 'ov_${DateTime.now().millisecondsSinceEpoch}',
-        roomId: _selectedRoomId!,
-        roomName: room.name,
-        reason: _reasonCtrl.text.trim(),
-        startDate: _startDate!,
-        endDate: _endDate!,
+    if (!_endDate!.isAfter(_startDate!)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('End date must be after start date', style: GoogleFonts.inter()),
+        backgroundColor: AppColors.conflict,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ));
+      return;
+    }
+    setState(() => _saving = true);
+    final room = widget.state.rooms.firstWhere(
+          (r) => r.id == _selectedRoomId,
+      orElse: () => widget.state.rooms.first,
+    );
+    final override = RoomOverride(
+      id: '',
+      roomId: _selectedRoomId!,
+      roomName: room.name,
+      reason: _reasonCtrl.text.trim(),
+      startDate: _startDate!,
+      endDate: _endDate!,
+    );
+    await widget.state.addRoomOverride(override);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
       _showAddForm = false;
       _selectedRoomId = null;
       _reasonCtrl.clear();
       _startDate = null;
       _endDate = null;
     });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Override added — ${room.name} is now blocked', style: GoogleFonts.inter()),
+      backgroundColor: AppColors.warning,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     final fmt = DateFormat('MMM dd, yyyy HH:mm');
+    // Use live data from AppState — no local list
+    final overrides = widget.state.roomOverrides;
 
     return Material(
       color: Colors.transparent,
@@ -1657,14 +1642,10 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Room Availability Override',
-                          style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.darkGray),
-                        ),
-                        Text(
-                          'Block rooms for events, meetings, or maintenance',
-                          style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray),
-                        ),
+                        Text('Room Availability Override',
+                            style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.darkGray)),
+                        Text('Block rooms for events, meetings, or maintenance',
+                            style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)),
                       ],
                     ),
                   ),
@@ -1681,15 +1662,14 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  // Add / Cancel toggle button
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
                       onPressed: () => setState(() => _showAddForm = !_showAddForm),
                       icon: Icon(_showAddForm ? Icons.close : Icons.add, size: 18),
-                      label: Text(
-                        _showAddForm ? 'Cancel' : 'Add Room Override',
-                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
+                      label: Text(_showAddForm ? 'Cancel' : 'Add Room Override',
+                          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.darkGray,
                         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1698,6 +1678,7 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                     ),
                   ),
 
+                  // ── Add form ──────────────────────────────────────────────
                   if (_showAddForm) ...[
                     const SizedBox(height: 16),
                     Container(
@@ -1710,8 +1691,10 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Create New Override', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.darkGray)),
+                          Text('Create New Override',
+                              style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.darkGray)),
                           const SizedBox(height: 14),
+                          // Room picker
                           DropdownButtonFormField<String>(
                             value: _selectedRoomId,
                             hint: Text('Select Room', style: GoogleFonts.inter(fontSize: 13, color: AppColors.lightGray)),
@@ -1728,11 +1711,12 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                             onChanged: (v) => setState(() => _selectedRoomId = v),
                           ),
                           const SizedBox(height: 12),
+                          // Reason
                           TextField(
                             controller: _reasonCtrl,
                             style: GoogleFonts.inter(fontSize: 13),
                             decoration: InputDecoration(
-                              hintText: 'Reason',
+                              hintText: 'Reason (e.g. Faculty Meeting)',
                               hintStyle: GoogleFonts.inter(fontSize: 13, color: AppColors.lightGray),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.borderGray)),
                               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.borderGray)),
@@ -1741,64 +1725,23 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => _pickDateTime(true),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                    decoration: BoxDecoration(
-                                      border: Border.all(color: AppColors.borderGray),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text('Start Date & Time', style: GoogleFonts.inter(fontSize: 10, color: AppColors.lightGray)),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          _startDate != null ? fmt.format(_startDate!) : 'dd/mm/yyyy --:-- --',
-                                          style: GoogleFonts.inter(fontSize: 12, color: _startDate != null ? AppColors.darkGray : AppColors.lightGray),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: () => _pickDateTime(false),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                    decoration: BoxDecoration(
-                                      border: Border.all(color: AppColors.borderGray),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text('End Date & Time', style: GoogleFonts.inter(fontSize: 10, color: AppColors.lightGray)),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          _endDate != null ? fmt.format(_endDate!) : 'dd/mm/yyyy --:-- --',
-                                          style: GoogleFonts.inter(fontSize: 12, color: _endDate != null ? AppColors.darkGray : AppColors.lightGray),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                          // Date pickers
+                          Row(children: [
+                            Expanded(child: _dateTile('Start', _startDate, fmt, () => _pickDateTime(true))),
+                            const SizedBox(width: 10),
+                            Expanded(child: _dateTile('End', _endDate, fmt, () => _pickDateTime(false))),
+                          ]),
                           const SizedBox(height: 14),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
-                              onPressed: _addOverride,
-                              icon: const Icon(Icons.check_circle_outline, size: 18),
-                              label: Text('Create Override', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
+                              onPressed: _saving ? null : _addOverride,
+                              icon: _saving
+                                  ? const SizedBox(width: 16, height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                  : const Icon(Icons.check_circle_outline, size: 18),
+                              label: Text('Create Override',
+                                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: AppColors.darkGray,
                                 padding: const EdgeInsets.symmetric(vertical: 13),
@@ -1813,26 +1756,21 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
 
                   const SizedBox(height: 16),
 
-                  Text(
-                    'Active Overrides (${_overrides.length})',
-                    style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.darkGray),
-                  ),
+                  Text('Active Overrides (${overrides.length})',
+                      style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.darkGray)),
                   const SizedBox(height: 10),
 
-                  if (_overrides.isEmpty)
+                  // Empty state
+                  if (overrides.isEmpty)
                     Container(
                       padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.bgGray,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        'No active room overrides. Rooms are operating on normal schedule.',
-                        style: GoogleFonts.inter(fontSize: 13, color: AppColors.lightGray),
-                      ),
+                      decoration: BoxDecoration(color: AppColors.bgGray, borderRadius: BorderRadius.circular(10)),
+                      child: Text('No active room overrides. Rooms are operating on normal schedule.',
+                          style: GoogleFonts.inter(fontSize: 13, color: AppColors.lightGray)),
                     ),
 
-                  ..._overrides.map((ov) => Container(
+                  // Override cards — from Firestore via AppState
+                  ...overrides.map((ov) => Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -1849,32 +1787,41 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                ov.roomName,
-                                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.darkGray),
-                              ),
+                              Text(ov.roomName,
+                                  style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.darkGray)),
                               const SizedBox(height: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: AppColors.warning,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  ov.reason,
-                                  style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
-                                ),
+                                decoration: BoxDecoration(color: AppColors.warning, borderRadius: BorderRadius.circular(20)),
+                                child: Text(ov.reason,
+                                    style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
                               ),
                               const SizedBox(height: 8),
-                              Text('Start: ${fmt.format(ov.startDate)}', style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)),
+                              Text('Start: ${fmt.format(ov.startDate)}',
+                                  style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)),
                               const SizedBox(height: 2),
-                              Text('End: ${fmt.format(ov.endDate)}', style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)),
+                              Text('End: ${fmt.format(ov.endDate)}',
+                                  style: GoogleFonts.inter(fontSize: 12, color: AppColors.lightGray)),
                             ],
                           ),
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, color: AppColors.conflict, size: 20),
-                          onPressed: () => setState(() => _overrides.removeWhere((o) => o.id == ov.id)),
+                          onPressed: () async {
+                            await widget.state.deleteRoomOverride(ov.id);
+                            // Restore room to available only if no other override still blocks it
+                            final stillBlocked = widget.state.roomOverrides.any((o) => o.roomId == ov.roomId);
+                            if (!stillBlocked) {
+                              widget.state.updateRoomStatus(ov.roomId, RoomStatus.available, eventNote: null);
+                            }
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text('Override removed — ${ov.roomName} is now available', style: GoogleFonts.inter()),
+                              backgroundColor: AppColors.available,
+                              behavior: SnackBarBehavior.floating,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ));
+                          },
                         ),
                       ],
                     ),
@@ -1902,6 +1849,27 @@ class _RoomOverrideDialogState extends State<_RoomOverrideDialog> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _dateTile(String label, DateTime? dt, DateFormat fmt, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          border: Border.all(color: dt != null ? AppColors.red.withValues(alpha: 0.5) : AppColors.borderGray),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('$label Date & Time', style: GoogleFonts.inter(fontSize: 10, color: AppColors.lightGray)),
+          const SizedBox(height: 2),
+          Text(
+            dt != null ? fmt.format(dt) : 'Tap to select',
+            style: GoogleFonts.inter(fontSize: 12, color: dt != null ? AppColors.darkGray : AppColors.lightGray),
+          ),
+        ]),
       ),
     );
   }

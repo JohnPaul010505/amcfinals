@@ -190,32 +190,38 @@ class _TeacherManagementScreenState extends State<TeacherManagementScreen> {
               padding: const EdgeInsets.only(bottom: 60),
               child: Material(
                 color: Colors.transparent,
-                child: Container(
-                  width: MediaQuery.sizeOf(ctx).width * 0.92,
-                  height: double.infinity,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(16),
-                      bottomLeft: Radius.circular(16),
+                // Re-provide the same AppState singleton so that the dialog's
+                // isolated context tree sees rooms/subjects added after the last
+                // full rebuild — mirrors the fix in room_availability_screen.dart.
+                child: ChangeNotifierProvider<AppState>.value(
+                  value: state,
+                  child: Container(
+                    width: MediaQuery.sizeOf(ctx).width * 0.92,
+                    height: double.infinity,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(16),
+                        bottomLeft: Radius.circular(16),
+                      ),
                     ),
-                  ),
-                  child: _TeacherFormPanel(
-                    key: ValueKey(editing?.id ?? 'new'),
-                    existing: editing,
-                    state: state,
-                    onSaved: (t) {
-                      if (editing == null) { state.addTeacher(t); }
-                      else { state.updateTeacher(t); }
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(editing == null ? '${t.fullName} added.' : '${t.fullName} updated.', style: GoogleFonts.inter()),
-                        backgroundColor: AppColors.available,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ));
-                    },
-                    onCancel: () => Navigator.pop(ctx),
+                    child: _TeacherFormPanel(
+                      key: ValueKey(editing?.id ?? 'new'),
+                      existing: editing,
+                      state: state,
+                      onSaved: (t) {
+                        if (editing == null) { state.addTeacher(t); }
+                        else { state.updateTeacher(t); }
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(editing == null ? '${t.fullName} added.' : '${t.fullName} updated.', style: GoogleFonts.inter()),
+                          backgroundColor: AppColors.available,
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ));
+                      },
+                      onCancel: () => Navigator.pop(ctx),
+                    ),
                   ),
                 ),
               ),
@@ -825,14 +831,14 @@ class _TeacherTile extends StatelessWidget {
                   const SizedBox(height: 3),
                   Row(children: [
                     if (secCount > 0) ...[
-                      Icon(Icons.groups_outlined, size: 11, color: AppColors.lightGray),
+                      const Icon(Icons.groups_outlined, size: 11, color: AppColors.lightGray),
                       const SizedBox(width: 3),
                       Text('$secCount section${secCount != 1 ? "s" : ""}',
                           style: GoogleFonts.inter(fontSize: 10, color: AppColors.lightGray)),
                       const SizedBox(width: 8),
                     ],
                     if (teacher.yearLevels.isNotEmpty) ...[
-                      Icon(Icons.school_outlined, size: 11, color: AppColors.lightGray),
+                      const Icon(Icons.school_outlined, size: 11, color: AppColors.lightGray),
                       const SizedBox(width: 3),
                       Text(teacher.yearLevels.join(', '),
                           style: GoogleFonts.inter(fontSize: 10, color: AppColors.lightGray)),
@@ -935,16 +941,8 @@ class _TeacherFormPanelState extends State<_TeacherFormPanel> {
   static const _allDays = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   static const _yearLevels = ['1st Year','2nd Year','3rd Year','4th Year'];
   static const _semesters = ['1st Semester','2nd Semester','Summer'];
-  static const _allSections = [
-    'BSCS 1-A','BSCS 1-B','BSCS 1-C',
-    'BSCS 2-A','BSCS 2-B','BSCS 2-C',
-    'BSCS 3-A','BSCS 3-B','BSCS 3-C',
-    'BSCS 4-A','BSCS 4-B',
-    'BSIT 1-A','BSIT 1-B',
-    'BSIT 2-A','BSIT 2-B',
-    'BSIT 3-A','BSIT 3-B',
-    'BSIT 4-A','BSIT 4-B',
-  ];
+  // Sections are loaded live from AppState so newly added sections appear here
+  // automatically without any code change — see SectionsManagementScreen.
 
   @override
   void initState() {
@@ -971,7 +969,7 @@ class _TeacherFormPanelState extends State<_TeacherFormPanel> {
 
   @override
   void dispose() {
-    for (final c in [_name,_email,_emp,_dept,_exp,_units,_pass]) c.dispose();
+    for (final c in [_name,_email,_emp,_dept,_exp,_units,_pass]) { c.dispose(); }
     super.dispose();
   }
 
@@ -1004,7 +1002,7 @@ class _TeacherFormPanelState extends State<_TeacherFormPanel> {
       // Calculate currentUnits from assigned subjects
       final assignedSubjects = appState.subjects
           .where((s) => _selectedSubjectIds.contains(s.id)).toList();
-      final calculatedUnits = assignedSubjects.fold<int>(0, (sum, s) => sum + s.units);
+      final calculatedUnits = assignedSubjects.fold<int>(0, (acc, s) => acc + s.units);
 
       // Password to use
       final passwordToSave = _pass.text.trim().isEmpty
@@ -1304,34 +1302,37 @@ class _TeacherFormPanelState extends State<_TeacherFormPanel> {
               // Sections
               _label('Sections (select all that apply)'),
               const SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: _allSections.map((sec) {
-                final sel = _sections.contains(sec);
-                return GestureDetector(
-                  onTap: () => setState(() => sel ? _sections.remove(sec) : _sections.add(sec)),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: sel ? const Color(0xFFCC0000).withValues(alpha: 0.1) : Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                          color: sel ? const Color(0xFFCC0000) : AppColors.borderGray,
-                          width: sel ? 1.5 : 1),
+              Consumer<AppState>(builder: (ctx, liveState, _) {
+                final allSections = liveState.sections;
+                return Wrap(spacing: 6, runSpacing: 6, children: allSections.map((sec) {
+                  final sel = _sections.contains(sec);
+                  return GestureDetector(
+                    onTap: () => setState(() => sel ? _sections.remove(sec) : _sections.add(sec)),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: sel ? const Color(0xFFCC0000).withValues(alpha: 0.1) : Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                            color: sel ? const Color(0xFFCC0000) : AppColors.borderGray,
+                            width: sel ? 1.5 : 1),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (sel) ...[
+                          const Icon(Icons.check, size: 11, color: Color(0xFFCC0000)),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(sec,
+                            style: GoogleFonts.inter(
+                                fontSize: 11,
+                                fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
+                                color: sel ? const Color(0xFFCC0000) : AppColors.midGray)),
+                      ]),
                     ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (sel) ...[
-                        const Icon(Icons.check, size: 11, color: Color(0xFFCC0000)),
-                        const SizedBox(width: 4),
-                      ],
-                      Text(sec,
-                          style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
-                              color: sel ? const Color(0xFFCC0000) : AppColors.midGray)),
-                    ]),
-                  ),
-                );
-              }).toList()),
+                  );
+                }).toList());
+              }),
               const SizedBox(height: 16),
 
 

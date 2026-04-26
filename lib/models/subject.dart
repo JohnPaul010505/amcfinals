@@ -17,6 +17,8 @@ class Subject {
   final int minRoomCapacity;
   final String yearLevel;
   final String semester;
+  // ✅ NEW: sections this subject is assigned to
+  final List<String> sections;
 
   Subject({
     required this.id,
@@ -33,6 +35,7 @@ class Subject {
     required this.minRoomCapacity,
     required this.yearLevel,
     required this.semester,
+    this.sections = const [],
   });
 
   String get typeLabel => type == SubjectType.laboratory ? 'Laboratory' : 'Lecture';
@@ -57,6 +60,7 @@ class Subject {
     int? minRoomCapacity,
     String? yearLevel,
     String? semester,
+    List<String>? sections,
   }) {
     return Subject(
       id: id ?? this.id,
@@ -73,6 +77,7 @@ class Subject {
       minRoomCapacity: minRoomCapacity ?? this.minRoomCapacity,
       yearLevel: yearLevel ?? this.yearLevel,
       semester: semester ?? this.semester,
+      sections: sections ?? this.sections,
     );
   }
 
@@ -92,6 +97,7 @@ class Subject {
       'minRoomCapacity': minRoomCapacity,
       'yearLevel': yearLevel,
       'semester': semester,
+      'sections': sections,
     };
   }
 }

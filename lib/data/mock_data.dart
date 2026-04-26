@@ -4,6 +4,18 @@ import '../models/subject.dart';
 import '../models/schedule.dart';
 
 class MockData {
+  // ─── Sections — single source of truth for all section lists ─────────────────
+  static List<String> get sections => [
+    'BSCS 1-A', 'BSCS 1-B', 'BSCS 1-C',
+    'BSCS 2-A', 'BSCS 2-B', 'BSCS 2-C',
+    'BSCS 3-A', 'BSCS 3-B', 'BSCS 3-C',
+    'BSCS 4-A', 'BSCS 4-B',
+    'BSIT 1-A', 'BSIT 1-B',
+    'BSIT 2-A', 'BSIT 2-B',
+    'BSIT 3-A', 'BSIT 3-B',
+    'BSIT 4-A', 'BSIT 4-B',
+  ];
+
   // ─── Subjects ────────────────────────────────────────────────────────────────
   static List<Subject> get subjects => [
     // ── 1st Year – 1st Semester ──────────────────────────────────────────
